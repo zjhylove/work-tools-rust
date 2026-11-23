@@ -54,8 +54,9 @@ use super::model::RouteRule;
 fn fnv1a_hash(s: &str) -> i32 {
     let p: i32 = 16777619; // FNV prime
     let mut hash: i32 = 2166136261_u32 as i32; // FNV offset basis
-    for &b in s.as_bytes() {
-        hash = (hash ^ b as i32).wrapping_mul(p);
+                                               // 按 UTF-16 码元迭代，精确对齐 Java `String.charAt(i)`（ASCII 下与字节一致，非 ASCII 也一致）
+    for c in s.encode_utf16() {
+        hash = (hash ^ c as i32).wrapping_mul(p);
     }
     // Avalanche 混合 — 使哈希值的每一位都依赖于多个输入位
     hash = hash.wrapping_add(hash << 13);
@@ -63,8 +64,8 @@ fn fnv1a_hash(s: &str) -> i32 {
     hash = hash.wrapping_add(hash << 3);
     hash ^= hash >> 17;
     hash = hash.wrapping_add(hash << 5);
-    // 取绝对值确保非负（因为需要用于 HashMap 索引）
-    hash.abs()
+    // 对齐 Java `Math.abs`：Integer.MIN_VALUE 的 abs 仍为 MIN（回绕为负），不得 panic
+    hash.wrapping_abs()
 }
 
 /// 向 Rhai 引擎注册所有自定义函数
@@ -171,8 +172,9 @@ fn register_functions(engine: &mut Engine) {
     // 与 Java Math.abs(hashCode) 行为一致。
     engine.register_fn("hash_code", |s: &str| -> i64 {
         let mut h: i32 = 0;
-        for &b in s.as_bytes() {
-            h = h.wrapping_mul(31).wrapping_add(b as i32);
+        // Java String.hashCode 按 charAt（UTF-16 码元）累加，非 ASCII 也必须一致
+        for c in s.encode_utf16() {
+            h = h.wrapping_mul(31).wrapping_add(c as i32);
         }
         h as i64
     });
@@ -236,8 +238,9 @@ fn register_functions(engine: &mut Engine) {
     engine.register_fn("bkdr_hash", |s: &str| -> i64 {
         let seed: i32 = 131;
         let mut hash: i32 = 0;
-        for &b in s.as_bytes() {
-            hash = hash.wrapping_mul(seed) + b as i32;
+        // Hutool bkdrHash 按 charAt（UTF-16 码元）运算
+        for c in s.encode_utf16() {
+            hash = hash.wrapping_mul(seed).wrapping_add(c as i32);
         }
         (hash & 0x7FFFFFFF) as i64 // 只保留低 31 位（正数）
     });
@@ -272,6 +275,41 @@ fn register_functions(engine: &mut Engine) {
                 .range(hash..) // 从 hash 开始找
                 .next() // 下一个节点
                 .or_else(|| circle.first_key_value()) // 环末尾回绕到开头
+                .map(|(_, &node)| node)
+                .unwrap_or(-1)
+        },
+    );
+
+    // ── 扩展一致性哈希：自定义虚拟节点命名 ──
+    // 对齐不同 Java 环实现：
+    //   - 派奖抽奖 ConsistentHashAlgorithm：vnode 名 = "{物理表名}-VN{副本}"（每表 3 副本）
+    //   - Hutool ConsistentHash<String>：vnode 名 = "{节点字符串}{副本}"（副本数可配）
+    // vnode_pattern 占位符：{i} = 节点序号、{v} = 副本序号；哈希与 fnv_hash 一致（FNV-1a+雪崩+abs）
+    engine.register_fn(
+        "consistent_hash_ex",
+        |replicas: i64, vnode_pattern: &str, nodes: rhai::Array, key: &str| -> i64 {
+            let replicas = replicas as usize;
+            let real_nodes: Vec<i64> = nodes.iter().filter_map(|v| v.as_int().ok()).collect();
+            let mut circle: BTreeMap<i32, i64> = BTreeMap::new();
+            for &node in &real_nodes {
+                for v in 0..replicas {
+                    let vnode_name = vnode_pattern
+                        .replace("{i}", &node.to_string())
+                        .replace("{v}", &v.to_string());
+                    circle.insert(fnv1a_hash(&vnode_name), node);
+                }
+            }
+
+            if circle.is_empty() {
+                return -1;
+            }
+
+            // 在哈希环上顺时针查找最近的节点（含等值；环末尾回绕到开头）
+            let hash = fnv1a_hash(key);
+            circle
+                .range(hash..)
+                .next()
+                .or_else(|| circle.first_key_value())
                 .map(|(_, &node)| node)
                 .unwrap_or(-1)
         },

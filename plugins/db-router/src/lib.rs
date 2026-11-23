@@ -326,4 +326,269 @@ mod tests {
             crate::engine::execute_script("ECCC8E65524D2487E043650A1803172F", &rule).unwrap();
         assert_eq!(database, "94");
     }
+
+    // ── 临时：与 Java/Hutool 参考实现逐值比对（验证后删除）──
+
+    fn ref_fnv32(s: &str) -> i32 {
+        let p: i32 = 16777619;
+        let mut hash: i32 = 2166136261_u32 as i32;
+        for c in s.encode_utf16() {
+            hash = (hash ^ c as i32).wrapping_mul(p);
+        }
+        hash = hash.wrapping_add(hash << 13);
+        hash ^= hash >> 7;
+        hash = hash.wrapping_add(hash << 3);
+        hash ^= hash >> 17;
+        hash = hash.wrapping_add(hash << 5);
+        // Java Math.abs：Integer.MIN_VALUE 回绕仍为负
+        hash.wrapping_abs()
+    }
+
+    fn ref_consistent_hash(replicas: usize, nodes: &[i64], key: &str) -> i64 {
+        let mut circle: std::collections::BTreeMap<i32, i64> = std::collections::BTreeMap::new();
+        for &n in nodes {
+            for i in 0..replicas {
+                circle.insert(ref_fnv32(&format!("{n}{i}")), n);
+            }
+        }
+        let h = ref_fnv32(key);
+        circle
+            .range(h..)
+            .next()
+            .or_else(|| circle.first_key_value())
+            .map(|(_, &n)| n)
+            .unwrap_or(-1)
+    }
+
+    fn ref_bkdr(s: &str) -> i32 {
+        let mut hash: i32 = 0;
+        for c in s.encode_utf16() {
+            hash = hash.wrapping_mul(131).wrapping_add(c as i32);
+        }
+        hash & 0x7FFFFFFF
+    }
+
+    fn ref_java_hash(s: &str) -> i32 {
+        let mut h: i32 = 0;
+        for c in s.encode_utf16() {
+            h = h.wrapping_mul(31).wrapping_add(c as i32);
+        }
+        h
+    }
+
+    fn ref_floormod(v: i32, m: i32) -> i32 {
+        ((v % m) + m) % m
+    }
+
+    fn rule_with(script: &str) -> RouteRule {
+        RouteRule {
+            id: "t".to_string(),
+            name: "t".to_string(),
+            description: String::new(),
+            code_length: 0,
+            code_prefix: String::new(),
+            route_script: script.to_string(),
+            tables: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn java_aligned_consistent_hash_matches_hutool() {
+        let codes = [
+            "A1234567",
+            "ECCC8E65524D2487E043650A1803172F",
+            "u_0001",
+            "zj_2024_account_0001",
+        ];
+        for nodes_max in [9usize, 99usize] {
+            let nodes: Vec<i64> = (0..=nodes_max).map(|i| i as i64).collect();
+            let nodes_literal = format!(
+                "[{}]",
+                (0..=nodes_max)
+                    .map(|i| i.to_string())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            );
+            let script = format!(
+                "let nodes = {nodes_literal};\nlet sharding = consistent_hash(32, nodes, code);\nlet database = \"hrms_prize\";\nlet table_suffix = \"_\" + sharding.to_string();"
+            );
+            let rule = rule_with(&script);
+            for code in codes {
+                let (db, suffix) = engine::execute_script(code, &rule).unwrap();
+                let expect = ref_consistent_hash(32, &nodes, code);
+                assert_eq!(suffix, format!("_{expect}"), "code={code}");
+                assert_eq!(db, "hrms_prize");
+            }
+        }
+    }
+
+    #[test]
+    fn java_aligned_bkdr_mod_matches_hutool() {
+        let codes = ["user0001", "account-XYZ-9527", "A1B2C3"];
+        for (script, m) in [
+            (
+                "let sharding = bkdr_hash(code) % 10;\nlet database = \"hrms_game\";\nlet table_suffix = \"_\" + sharding.to_string();",
+                10i64,
+            ),
+            (
+                "let sharding = bkdr_hash(code) % 100;\nlet database = \"hrms_game\";\nlet table_suffix = \"_\" + sharding.to_string();",
+                100,
+            ),
+        ] {
+            let rule = rule_with(script);
+            for code in codes {
+                let (_, suffix) = engine::execute_script(code, &rule).unwrap();
+                let expect = (ref_bkdr(code) as i64) % m;
+                assert_eq!(suffix, format!("_{expect}"), "code={code}");
+            }
+        }
+    }
+
+    #[test]
+    fn java_aligned_pk_user_floormod_matches_java() {
+        let mut neg = String::new();
+        for i in 0..10000 {
+            let c = format!("neg{i}");
+            if ref_java_hash(&c) < 0 {
+                neg = c;
+                break;
+            }
+        }
+        assert!(!neg.is_empty(), "未找到负 hash 样本");
+        let script = "let h = hash_code(code) % 10;\nif h < 0 { h += 10; }\nlet database = \"hrms_game\";\nlet table_suffix = \"_\" + h.to_string();";
+        let rule = rule_with(script);
+        for code in ["roomA", "roomB123", neg.as_str()] {
+            let (_, suffix) = engine::execute_script(code, &rule).unwrap();
+            let expect = ref_floormod(ref_java_hash(code), 10);
+            assert_eq!(suffix, format!("_{expect}"), "code={code}");
+        }
+    }
+
+    #[test]
+    fn java_aligned_substring_strip_suffix() {
+        // 32位标准id：5端口+2biz+8日期+2extend+15自增
+        let sid = format!(
+            "{}{}{}{}{}",
+            "12345", "01", "20240101", "08", "000000000000001"
+        );
+        assert_eq!(sid.len(), 32);
+        let rule6 = rule_with(
+            "let database = \"hrms_game\";\nlet table_suffix = \"_\" + to_int(code.substring(15, 17)).to_string();",
+        );
+        let (_, s) = engine::execute_script(&sid, &rule6).unwrap();
+        assert_eq!(s, "_8");
+
+        // 36位member_no：20体系号+"10"+2路由+12自增
+        let mno = format!("{}{}{}{}", "X".repeat(20), "10", "07", "123456789012");
+        assert_eq!(mno.len(), 36);
+        let rule7 = rule_with(
+            "let database = \"hrms_member\";\nlet table_suffix = \"_\" + to_int(code.substring(22, 24)).to_string();",
+        );
+        let (_, s) = engine::execute_script(&mno, &rule7).unwrap();
+        assert_eq!(s, "_7");
+    }
+
+    /// S3 派奖抽奖：环按物理表名 `prize_lottery_record{n}-VN{v}`（n∈0..99，v∈0..2）构建，
+    /// 哈希 fnv+雪崩+abs，tailMap 顺时针，回绕 firstKey；返回剥掉 "-VN*" 后的表序号。
+    fn ref_prize_lottery(key: &str) -> i64 {
+        let mut circle: std::collections::BTreeMap<i32, i64> = std::collections::BTreeMap::new();
+        for n in 0..100i64 {
+            for v in 0..3 {
+                let name = format!("prize_lottery_record{n}-VN{v}");
+                circle.insert(ref_fnv32(&name), n);
+            }
+        }
+        let h = ref_fnv32(key);
+        circle
+            .range(h..)
+            .next()
+            .or_else(|| circle.first_key_value())
+            .map(|(_, &n)| n)
+            .unwrap_or(-1)
+    }
+
+    #[test]
+    fn java_aligned_prize_lottery_record_ex_hash() {
+        let nodes_literal = format!(
+            "[{}]",
+            (0..100)
+                .map(|i| i.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        let script = format!(
+            "let nodes = {nodes_literal};\nlet n = consistent_hash_ex(3, \"prize_lottery_record{{i}}-VN{{v}}\", nodes, code);\nlet database = \"hrms_prize\";\nlet table_suffix = n.to_string();"
+        );
+        let rule = rule_with(&script);
+        for code in ["A1234567", "ECCC8E65524D2487E043650A1803172F", "user_9527"] {
+            let (db, suffix) = engine::execute_script(code, &rule).unwrap();
+            assert_eq!(suffix, ref_prize_lottery(code).to_string(), "code={code}");
+            assert_eq!(db, "hrms_prize");
+        }
+    }
+
+    /// S4 协议中心：Hutool ConsistentHash<String>(64, 实际表名)，
+    /// vnode 键 = "{表名}{副本}"（表名 agreement_customer_record_{n}，v∈0..63）。
+    fn ref_agreement_customer(key: &str) -> String {
+        let mut circle: std::collections::BTreeMap<i32, String> = std::collections::BTreeMap::new();
+        for n in 0..128i64 {
+            let node = format!("agreement_customer_record_{n}");
+            for v in 0..64 {
+                circle.insert(ref_fnv32(&format!("{node}{v}")), node.clone());
+            }
+        }
+        let h = ref_fnv32(key);
+        circle
+            .range(h..)
+            .next()
+            .or_else(|| circle.first_key_value())
+            .map(|(_, n)| n.clone())
+            .unwrap()
+    }
+
+    #[test]
+    fn java_aligned_agreement_customer_record_ex_hash() {
+        let nodes_literal = format!(
+            "[{}]",
+            (0..128)
+                .map(|i| i.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        let script = format!(
+            "let nodes = {nodes_literal};\nlet n = consistent_hash_ex(64, \"agreement_customer_record_{{i}}{{v}}\", nodes, code);\nlet database = \"hrms_protocol\";\nlet table_suffix = \"_\" + n.to_string();"
+        );
+        let rule = rule_with(&script);
+        for code in ["A1234567", "ECCC8E65524D2487E043650A1803172F", "acc_0001"] {
+            let (db, suffix) = engine::execute_script(code, &rule).unwrap();
+            let expect = ref_agreement_customer(code);
+            assert_eq!(
+                format!("agreement_customer_record{}", suffix),
+                expect,
+                "code={code}"
+            );
+            assert_eq!(db, "hrms_protocol");
+        }
+    }
+
+    /// 数字语义对齐：Java 按 charAt（UTF-16 码元）运算，非 ASCII 字符串必须与按字节区分；
+    /// Math.abs(Integer.MIN_VALUE) 回绕语义不得 panic。
+    #[test]
+    fn java_aligned_utf16_char_semantics() {
+        let cn = "测试账户01";
+        // 按字节计算（旧的错误语义）
+        let bytes_hash = {
+            let mut h: i32 = 0;
+            for &b in cn.as_bytes() {
+                h = h.wrapping_mul(31).wrapping_add(b as i32);
+            }
+            h
+        };
+        assert_ne!(ref_java_hash(cn), bytes_hash, "UTF-16 码元语义未生效");
+
+        let script = "let database = hash_code(code).to_string();\nlet table_suffix = \"\";";
+        let rule = rule_with(script);
+        let (db, _) = engine::execute_script(cn, &rule).unwrap();
+        assert_eq!(db, ref_java_hash(cn).to_string());
+    }
 }
