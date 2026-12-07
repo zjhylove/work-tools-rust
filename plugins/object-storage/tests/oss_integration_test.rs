@@ -44,8 +44,8 @@ fn test_list_buckets_aliyun() {
     println!("连接名称: {}", conn.name);
     println!("Region: {}", conn.region);
 
-    let ak = crypto::decrypt(&conn.access_key);
-    let sk = crypto::decrypt(&conn.secret_key);
+    let ak = crypto::decrypt(&conn.access_key).expect("解密 access_key 失败");
+    let sk = crypto::decrypt(&conn.secret_key).expect("解密 secret_key 失败");
     let endpoint = conn.endpoint.as_deref().unwrap_or("");
 
     let client = OssClient::new(ak, sk, endpoint.to_string());
@@ -77,8 +77,8 @@ fn test_list_buckets_tencent() {
 
     println!("=== 测试腾讯云 COS list_buckets ===");
 
-    let ak = crypto::decrypt(&conn.access_key);
-    let sk = crypto::decrypt(&conn.secret_key);
+    let ak = crypto::decrypt(&conn.access_key).expect("解密 access_key 失败");
+    let sk = crypto::decrypt(&conn.secret_key).expect("解密 secret_key 失败");
 
     let client = if let Some(ref ep) = conn.endpoint {
         CosClient::new_with_endpoint(ak, sk, ep.clone())

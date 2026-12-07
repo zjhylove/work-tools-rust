@@ -14,3 +14,4 @@ anyhow = "1.0"
 tracing = "0.1"
 uuid = { version = "1.0", features = ["v4", "serde"] }
 chrono = "0.4"
+keyring = "4"

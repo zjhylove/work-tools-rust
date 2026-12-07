@@ -105,6 +105,162 @@ fn rand_bytes(len: usize) -> Vec<u8> {
     buf
 }
 
+/// Generate `len` random bytes via OS CSPRNG, hex-encoded (`2*len` chars).
+///
+/// Used for generating high-entropy secrets (e.g. master keys) that are
+/// stored outside the binary (OS credential store).
+pub fn random_hex(len: usize) -> String {
+    hex::encode(rand_bytes(len))
+}
+
+/// A master key backed by the OS credential store.
+///
+/// The key material is a 32-byte CSPRNG secret (hex) generated on first use
+/// and stored in the native secure store (Windows Credential Manager /
+/// macOS Keychain / Linux Secret Service) via the `keyring` crate — it never
+/// lives in the binary. AES-256-GCM keys are derived from it per seed as
+/// usual (see [`derive_key`]).
+pub struct MasterKey {
+    seed: String,
+}
+
+impl MasterKey {
+    /// Load (or generate on first use) the master key secret for the given
+    /// service/user from the OS credential store.
+    pub fn load(service: &str, user: &str) -> Result<Self> {
+        let entry = keyring::Entry::new(service, user).context("无法访问系统凭据库")?;
+        let seed = match entry.get_password() {
+            Ok(s) if !s.is_empty() => s,
+            _ => {
+                let generated = random_hex(32);
+                entry
+                    .set_password(&generated)
+                    .context("无法将主密钥写入系统凭据库")?;
+                tracing::info!("已生成新的主密钥并写入系统凭据库");
+                generated
+            }
+        };
+        Ok(Self { seed })
+    }
+
+    /// Wrap an already-loaded seed (tests and cached-seed callers).
+    pub fn from_seed(seed: impl Into<String>) -> Self {
+        Self { seed: seed.into() }
+    }
+
+    pub fn seed(&self) -> &str {
+        &self.seed
+    }
+
+    /// Encrypt with the master key. The only path for new data — errors
+    /// propagate, there is no plaintext fallback.
+    pub fn encrypt(&self, plaintext: &str) -> Result<String> {
+        encrypt_with_seed(&self.seed, plaintext)
+    }
+
+    /// Decrypt with the master key. Failure is an error: corrupted data or a
+    /// key mismatch must never be treated as plaintext.
+    pub fn decrypt(&self, encrypted: &str) -> Result<String> {
+        decrypt_with_seed(&self.seed, encrypted)
+    }
+}
+
+/// Outcome of recovering a value written by a previous encryption scheme.
+pub enum RecoveredValue {
+    /// Already master-key ciphertext — keep as-is.
+    AlreadyMasterEncrypted,
+    /// Recovered plaintext from the legacy scheme — re-encrypt with master key.
+    FromLegacy(String),
+    /// Neither master-key ciphertext nor decodable by the legacy scheme
+    /// (v1 plaintext-fallback artifact, or corrupted data).
+    Unrecognized,
+}
+
+/// Classify a stored value against the master key and a legacy decryptor.
+///
+/// Order: master-key GCM → legacy decryptor → unrecognized. Errors from the
+/// legacy decryptor mean "not this legacy format" (callers may probe several
+/// legacy formats) and are not propagated.
+pub fn recover_value(
+    master: &MasterKey,
+    stored: &str,
+    legacy_decrypt: impl Fn(&str) -> Result<String>,
+) -> RecoveredValue {
+    if master.decrypt(stored).is_ok() {
+        return RecoveredValue::AlreadyMasterEncrypted;
+    }
+    if let Ok(plain) = legacy_decrypt(stored) {
+        return RecoveredValue::FromLegacy(plain);
+    }
+    RecoveredValue::Unrecognized
+}
+
+/// Shape check for GCM ciphertext produced by [`encrypt_with_seed`]:
+/// hex(nonce||ct||tag), shortest 28 hex chars (empty plaintext), even length.
+///
+/// 注意：一个"全是 hex 字符、长度 ≥28 且为偶数"的明文会被误判为密文 ——
+/// 这种歧义宁可大声失败，也不静默把密文当明文重新加密。
+pub fn looks_like_gcm_hex(s: &str) -> bool {
+    s.len() >= 28 && (s.len() & 1) == 0 && s.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+#[cfg(test)]
+mod master_key_tests {
+    use super::*;
+
+    const MASTER: &str = "master-key-unit-test-seed";
+
+    #[test]
+    fn master_key_encrypt_decrypt_roundtrip() {
+        let key = MasterKey::from_seed(MASTER);
+        let enc = key.encrypt("值🔐").unwrap();
+        assert_eq!(key.decrypt(&enc).unwrap(), "值🔐");
+    }
+
+    #[test]
+    fn master_key_decrypt_fails_on_wrong_key() {
+        let enc = MasterKey::from_seed(MASTER).encrypt("secret").unwrap();
+        assert!(MasterKey::from_seed("other").decrypt(&enc).is_err());
+    }
+
+    #[test]
+    fn recover_master_ciphertext_stays_asis() {
+        let key = MasterKey::from_seed(MASTER);
+        let enc = key.encrypt("v").unwrap();
+        assert!(matches!(
+            recover_value(&key, &enc, |_| unreachable!()),
+            RecoveredValue::AlreadyMasterEncrypted
+        ));
+    }
+
+    #[test]
+    fn recover_legacy_value_recovered() {
+        let key = MasterKey::from_seed(MASTER);
+        let legacy_enc = encrypt_with_seed("legacy-seed", "old").unwrap();
+        assert!(matches!(
+            recover_value(&key, &legacy_enc, |s| decrypt_with_seed("legacy-seed", s)),
+            RecoveredValue::FromLegacy(plain) if plain == "old"
+        ));
+    }
+
+    #[test]
+    fn recover_unrecognized_value() {
+        let key = MasterKey::from_seed(MASTER);
+        assert!(matches!(
+            recover_value(&key, "not-cipher", |_| anyhow::bail!("no")),
+            RecoveredValue::Unrecognized
+        ));
+    }
+
+    #[test]
+    fn gcm_hex_shape_detection() {
+        assert!(!looks_like_gcm_hex("plain"));
+        assert!(!looks_like_gcm_hex("abc123")); // 太短
+        let enc = encrypt_with_seed(MASTER, "x").unwrap();
+        assert!(looks_like_gcm_hex(&enc));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

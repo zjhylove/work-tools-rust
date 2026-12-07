@@ -59,9 +59,10 @@ use ssh_service::SshService;
 /// - `kuboard`: Kuboard 客户端（Option 表示可能未登录）
 pub struct K8sForwardPlugin {
     storage: PluginStorage,
-    /// Tokio 异步运行时 — 因为 SshService 和 HTTP 代理内部使用 async
-    /// Plugin trait 的方法是同步的，所以需要 block_on 桥接
-    runtime: Runtime,
+    /// 共享 tokio 运行时（plugin-api 进程内单例）— SshService 与 HTTP 代理
+    /// 内部使用 async，Plugin trait 方法是同步的，需要 block_on 桥接；
+    /// 共享单例避免每个插件各自拉起一整套 worker 线程
+    runtime: &'static Runtime,
     ssh_connections: Mutex<HashMap<String, SshService>>,
     proxy: Mutex<Option<HttpProxySvc>>,
     kuboard: Mutex<Option<KuboardClient>>,
@@ -77,7 +78,7 @@ impl K8sForwardPlugin {
     pub fn new() -> Self {
         Self {
             storage: PluginStorage::new("k8s-forward", "k8s-forward.json"),
-            runtime: Runtime::new().expect("Failed to create tokio runtime"),
+            runtime: worktools_plugin_api::runtime::shared(),
             ssh_connections: Mutex::new(HashMap::new()),
             proxy: Mutex::new(None),
             kuboard: Mutex::new(None),
@@ -89,6 +90,10 @@ impl K8sForwardPlugin {
         if data.migrate_legacy() {
             self.save_data(&data)?;
             tracing::info!("已迁移旧版单 SSH 配置到多 SSH 格式");
+        }
+        if data.migrate_encryption()? {
+            self.save_data(&data)?;
+            tracing::info!("已迁移密码存储到主密钥加密");
         }
         Ok(data)
     }
@@ -972,6 +977,8 @@ impl Plugin for K8sForwardPlugin {
         }
     }
 }
+
+worktools_plugin_api::export_plugin_api_version!();
 
 #[no_mangle]
 pub extern "C" fn plugin_create() -> *mut Box<dyn Plugin> {

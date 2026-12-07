@@ -38,6 +38,9 @@ pub struct PasswordEntry {
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct PasswordData {
     entries: Vec<PasswordEntry>,
+    /// 加密版本：0 = v1（固定种子 + 明文回退），1 = 主密钥（系统凭据库）
+    #[serde(default)]
+    enc_version: u8,
 }
 
 /// 密码管理器插件
@@ -49,19 +52,24 @@ impl PasswordManager {
         PluginStorage::new("password-manager", "password-manager.json")
     }
 
-    /// 加密密码，失败时返回明文（优雅降级）
-    fn encrypt_or_plain(password: &str) -> String {
-        encrypt_password(password).unwrap_or_else(|_| password.to_string())
-    }
-
-    /// 解密密码，失败时返回原始值
-    fn decrypt_or_original(encrypted: &str) -> String {
-        decrypt_password(encrypted).unwrap_or_else(|_| encrypted.to_string())
-    }
-
-    /// 加载数据
+    /// 加载数据，并在首次访问时把 v1 数据迁移到主密钥加密。
+    ///
+    /// 迁移一次性完成：逐条解出旧值（v1 固定种子 GCM/ECB，或 v1 明文回退
+    /// 的产物），用系统凭据库主密钥重加密后写回。凭据库不可用时迁移失败
+    /// 并向上传播 —— 宁可插件不可用，也不让密码回退到弱保护或明文存储。
     fn load_data() -> Result<PasswordData> {
-        Self::storage().load_json()
+        let mut data: PasswordData = Self::storage().load_json()?;
+        if data.enc_version < 1 {
+            let master = crypto::master_seed()?.to_string();
+            for entry in &mut data.entries {
+                entry.password = crypto::migrate_password_value(&master, &entry.password)
+                    .map_err(|e| anyhow::anyhow!("迁移密码条目 {} 失败: {}", entry.id, e))?;
+            }
+            data.enc_version = 1;
+            Self::save_data(&data)?;
+            tracing::info!(count = data.entries.len(), "密码数据已迁移到主密钥加密");
+        }
+        Ok(data)
     }
 
     /// 保存数据（保留 salt 和 validation_token 字段不被覆盖）
@@ -112,14 +120,24 @@ impl Plugin for PasswordManager {
                     .entries
                     .into_iter()
                     .map(|entry| {
-                        let password = Self::decrypt_or_original(&entry.password);
+                        // 解密失败（数据损坏/密钥不匹配）时返回 null 并标记，
+                        // 不让单条坏数据拖垮整个列表，也绝不回退返回密文原样
+                        let (password, decrypt_failed) =
+                            match decrypt_password(&entry.password) {
+                                Ok(plain) => (serde_json::Value::String(plain), false),
+                                Err(e) => {
+                                    tracing::warn!(id = %entry.id, "密码解密失败: {}", e);
+                                    (serde_json::Value::Null, true)
+                                }
+                            };
 
                         serde_json::json!({
                             "id": entry.id,
                             "url": entry.url.as_deref().unwrap_or_default(),
                             "service": entry.service,
                             "username": entry.username,
-                            "password": password, // 解密后的明文（仅在前端显示）
+                            "password": password, // 解密后的明文（仅在前端显示）；失败为 null
+                            "decrypt_failed": decrypt_failed,
                             "created_at": entry.created_at,
                             "updated_at": entry.updated_at.as_deref().unwrap_or_default(),
                         })
@@ -150,8 +168,8 @@ impl Plugin for PasswordManager {
 
                 let url = params.get("url").and_then(|v| v.as_str());
 
-                // 加密后存储
-                let encrypted_password = Self::encrypt_or_plain(password);
+                // 加密后存储；加密失败直接报错，绝不回退明文
+                let encrypted_password = encrypt_password(password)?;
 
                 let entry = PasswordEntry {
                     id: uuid::Uuid::new_v4().to_string(), // 生成唯一 ID
@@ -201,7 +219,8 @@ impl Plugin for PasswordManager {
                     .ok_or_else(|| anyhow::anyhow!("缺少 password 参数"))?;
                 let url = params.get("url").and_then(|v| v.as_str());
 
-                let encrypted_password = Self::encrypt_or_plain(password);
+                // 加密失败直接报错，绝不回退明文
+                let encrypted_password = encrypt_password(password)?;
 
                 let mut data = Self::load_data()?;
                 // `position` 查找元素在 Vec 中的索引
@@ -297,6 +316,8 @@ impl Plugin for PasswordManager {
         }
     }
 }
+
+worktools_plugin_api::export_plugin_api_version!();
 
 /// 插件工厂函数 — 动态库导出的入口
 ///

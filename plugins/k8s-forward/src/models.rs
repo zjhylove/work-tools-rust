@@ -124,9 +124,35 @@ pub struct PluginData {
     pub proxy: ProxyConfig,
     #[serde(default)]
     pub forward_rules: Vec<ForwardRule>,
+    /// 加密版本：0 = v1（固定种子），1 = 主密钥（系统凭据库）
+    #[serde(default)]
+    pub enc_version: u8,
 }
 
 impl PluginData {
+    /// 把 v1 固定种子加密的密码字段迁移到主密钥加密。
+    /// 返回是否发生迁移（调用方负责持久化）。
+    pub fn migrate_encryption(&mut self) -> anyhow::Result<bool> {
+        if self.enc_version >= 1 {
+            return Ok(false);
+        }
+        for conn in &mut self.ssh_connections {
+            conn.password = crate::crypto::migrate(&conn.password)
+                .map_err(|e| anyhow::anyhow!("迁移 SSH 连接 {} 的密码失败: {}", conn.id, e))?;
+        }
+        if let Some(ssh) = &mut self.ssh {
+            ssh.password = crate::crypto::migrate(&ssh.password)?;
+        }
+        if let Some(kuboard) = &mut self.kuboard {
+            kuboard.password =
+                crate::crypto::migrate(&kuboard.password).map_err(|e| {
+                    anyhow::anyhow!("迁移 Kuboard 连接的密码失败: {}", e)
+                })?;
+        }
+        self.enc_version = 1;
+        Ok(true)
+    }
+
     /// Migrate legacy single-SSH format to multi-SSH format.
     /// Returns true if migration occurred.
     pub fn migrate_legacy(&mut self) -> bool {
@@ -161,6 +187,7 @@ impl Default for PluginData {
             kuboard: None,
             proxy: ProxyConfig { port: 80 },
             forward_rules: vec![],
+            enc_version: 0,
         }
     }
 }

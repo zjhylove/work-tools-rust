@@ -25,7 +25,9 @@ interface PasswordEntry {
   url: string | null;
   service: string;
   username: string;
-  password: string;
+  /** 解密失败时为 null（配合 decrypt_failed 标记），绝不回退为密文 */
+  password: string | null;
+  decrypt_failed?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -175,7 +177,7 @@ function App() {
     setFormData({
       service: entry.service,
       username: entry.username,
-      password: entry.password,
+      password: entry.password ?? "",
       url: entry.url || "",
     });
     setFormErrors({});
@@ -558,7 +560,9 @@ function App() {
                       {entry.username}
                     </div>
                     <div className="password-item-password">
-                      {visiblePasswords[entry.id] ? entry.password : "••••••••"}
+                      {visiblePasswords[entry.id]
+                        ? (entry.password ?? "⚠ 解密失败")
+                        : "••••••••"}
                     </div>
                   </div>
                   <div className="password-item-actions">
@@ -584,6 +588,10 @@ function App() {
                       onClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
+                        if (entry.password == null) {
+                          WorkTools.toast.error("该条目解密失败，无法复制");
+                          return;
+                        }
                         copyPassword(entry.password);
                       }}
                       title="复制密码"

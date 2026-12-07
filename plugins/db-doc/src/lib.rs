@@ -16,7 +16,8 @@ use storage::DbDocStorage;
 /// 数据库文档生成插件
 pub struct DbDocPlugin {
     storage: DbDocStorage,
-    runtime: Runtime,
+    /// 共享 tokio 运行时（plugin-api 进程内单例），避免各自拉起 worker 线程
+    runtime: &'static Runtime,
 }
 
 /// 根据 db_type 获取对应的 extractor 并执行异步操作
@@ -39,7 +40,7 @@ impl DbDocPlugin {
     pub fn new() -> Self {
         Self {
             storage: DbDocStorage::new(),
-            runtime: Runtime::new().expect("Failed to create tokio runtime"),
+            runtime: worktools_plugin_api::runtime::shared(),
         }
     }
 
@@ -276,6 +277,8 @@ impl Plugin for DbDocPlugin {
         result.map_err(|e| e.into())
     }
 }
+
+worktools_plugin_api::export_plugin_api_version!();
 
 /// 插件工厂函数
 #[no_mangle]

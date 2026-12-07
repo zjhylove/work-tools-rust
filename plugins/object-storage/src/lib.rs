@@ -44,6 +44,9 @@ use oss::OssClient;
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct PluginData {
     connections: Vec<ConnectionConfig>,
+    /// 加密版本：0 = v1（固定种子/明文回退），1 = 主密钥（系统凭据库）
+    #[serde(default)]
+    enc_version: u8,
 }
 
 /// 对象存储插件
@@ -62,7 +65,19 @@ impl ObjectStoragePlugin {
     }
 
     fn load_data() -> anyhow::Result<PluginData> {
-        Self::storage().load_json()
+        let mut data: PluginData = Self::storage().load_json()?;
+        if data.enc_version < 1 {
+            for conn in &mut data.connections {
+                conn.access_key = crypto::migrate(&conn.access_key)
+                    .map_err(|e| anyhow::anyhow!("迁移连接 {} 的 AK 失败: {}", conn.id, e))?;
+                conn.secret_key = crypto::migrate(&conn.secret_key)
+                    .map_err(|e| anyhow::anyhow!("迁移连接 {} 的 SK 失败: {}", conn.id, e))?;
+            }
+            data.enc_version = 1;
+            Self::save_data(&data)?;
+            tracing::info!(count = data.connections.len(), "云存储密钥已迁移到主密钥加密");
+        }
+        Ok(data)
     }
 
     fn save_data(data: &PluginData) -> anyhow::Result<()> {
@@ -111,9 +126,9 @@ impl ObjectStoragePlugin {
     /// - `Box` 分配在堆上（因为 trait 对象大小未知）
     /// - `dyn ObjectStoreProvider` 使用虚函数表（vtable）进行动态分发
     fn build_provider(conn: &ConnectionConfig) -> anyhow::Result<Box<dyn ObjectStoreProvider>> {
-        // 解密存储的密钥
-        let ak = crypto::decrypt(&conn.access_key);
-        let sk = crypto::decrypt(&conn.secret_key);
+        // 解密存储的密钥；失败直接报错，不回退明文/密文
+        let ak = crypto::decrypt(&conn.access_key)?;
+        let sk = crypto::decrypt(&conn.secret_key)?;
         let ep = conn.endpoint.as_deref().unwrap_or("").to_string();
 
         match conn.provider.as_str() {
@@ -191,8 +206,8 @@ impl Plugin for ObjectStoragePlugin {
                             id: uuid::Uuid::new_v4().to_string(),
                             provider,
                             name,
-                            access_key: crypto::encrypt(&access_key),
-                            secret_key: crypto::encrypt(&secret_key),
+                            access_key: crypto::encrypt(&access_key)?,
+                            secret_key: crypto::encrypt(&secret_key)?,
                             region,
                             bucket,
                             endpoint,
@@ -213,8 +228,8 @@ impl Plugin for ObjectStoragePlugin {
                             id,
                             provider,
                             name,
-                            access_key: crypto::encrypt(&access_key),
-                            secret_key: crypto::encrypt(&secret_key),
+                            access_key: crypto::encrypt(&access_key)?,
+                            secret_key: crypto::encrypt(&secret_key)?,
                             region,
                             bucket,
                             endpoint,
@@ -247,11 +262,13 @@ impl Plugin for ObjectStoragePlugin {
                 let data = Self::load_data()?;
                 let conn = Self::find_connection_by_id(&data.connections, &id)
                     .ok_or_else(|| anyhow::anyhow!("连接不存在"))?;
-                // 单独获取时返回解密后的密钥
+                // 单独获取时返回解密后的密钥；解密失败直接报错，不回退明文/密文
+                let access_key = crypto::decrypt(&conn.access_key)?;
+                let secret_key = crypto::decrypt(&conn.secret_key)?;
                 Ok(serde_json::json!({
                     "id": conn.id, "provider": conn.provider, "name": conn.name,
-                    "access_key": crypto::decrypt(&conn.access_key),
-                    "secret_key": crypto::decrypt(&conn.secret_key),
+                    "access_key": access_key,
+                    "secret_key": secret_key,
                     "region": conn.region, "bucket": conn.bucket, "endpoint": conn.endpoint,
                 }))
             }
@@ -361,6 +378,8 @@ fn mime_guess_for_path(path: &str) -> String {
         _ => "application/octet-stream".into(), // 默认二进制流
     }
 }
+
+worktools_plugin_api::export_plugin_api_version!();
 
 #[no_mangle]
 pub extern "C" fn plugin_create() -> *mut Box<dyn Plugin> {

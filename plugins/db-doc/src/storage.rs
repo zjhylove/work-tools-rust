@@ -9,6 +9,9 @@ use worktools_plugin_api::storage::PluginStorage;
 pub struct DbDocData {
     /// 数据版本
     pub version: u32,
+    /// 加密版本：0 = v1（固定种子），1 = 主密钥（系统凭据库）
+    #[serde(default)]
+    pub enc_version: u8,
     /// 保存的连接配置
     pub connections: Vec<ConnectionConfig>,
     /// 导出历史
@@ -19,6 +22,7 @@ impl DbDocData {
     pub fn new() -> Self {
         Self {
             version: 1,
+            enc_version: 0,
             connections: Vec::new(),
             export_history: Vec::new(),
         }
@@ -37,9 +41,22 @@ impl DbDocStorage {
         }
     }
 
-    /// 加载数据
+    /// 加载数据，首次访问时把 v1 固定种子加密的密码迁移到主密钥加密。
     pub fn load(&self) -> Result<DbDocData> {
-        self.storage.load_json()
+        let mut data: DbDocData = self.storage.load_json()?;
+        if data.enc_version < 1 {
+            for conn in &mut data.connections {
+                if let Some(enc) = &conn.password {
+                    conn.password = Some(crate::crypto::migrate(enc).map_err(|e| {
+                        anyhow::anyhow!("迁移连接 {} 的密码失败: {}", conn.id, e)
+                    })?);
+                }
+            }
+            data.enc_version = 1;
+            self.save(&data)?;
+            tracing::info!(count = data.connections.len(), "连接密码已迁移到主密钥加密");
+        }
+        Ok(data)
     }
 
     /// 保存数据
@@ -68,6 +85,8 @@ impl DbDocStorage {
                         Ok(plain) => conn.password = Some(plain),
                         Err(e) => {
                             tracing::warn!("解密连接密码失败: {e}");
+                            // 绝不把密文/脏值返回给前端
+                            conn.password = None;
                         }
                     }
                 }
