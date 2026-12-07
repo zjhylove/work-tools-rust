@@ -22,6 +22,7 @@ mod config;
 mod logger;
 mod path_safety;
 mod paths;
+mod plugin_assets;
 pub mod plugin_manager; // pub: 可能被外部 crate 引用
 mod plugin_package;
 mod plugin_registry;
@@ -73,6 +74,11 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        // 插件资产协议：wtplugin://（Windows 上为 http://wtplugin.localhost）。
+        // 插件 iframe 以独立源加载（配合 sandbox），宿主 CSP 不继承。
+        .register_uri_scheme_protocol("wtplugin", |_ctx, request| {
+            plugin_assets::handle_plugin_request(request)
+        })
         .setup(|app| {
             let manager = plugin_manager.clone();
             let handle = app.handle().clone();
@@ -118,6 +124,7 @@ pub fn run() {
             commands::install_plugin,
             commands::uninstall_plugin,
             commands::read_plugin_asset,
+            commands::plugin_asset_exists,
             commands::open_url,
             commands::open_folder_dialog,
             commands::open_file_dialog,
