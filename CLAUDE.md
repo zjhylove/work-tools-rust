@@ -76,10 +76,11 @@ work-tools-rust/
 
 ### 插件渲染机制
 
-插件前端通过 **iframe srcdoc** 渲染：
-1. `PluginPlaceholder` 读取已安装插件的 `index.html`、`main.js`、`styles.css`
-2. 内联到 HTML 字符串注入 iframe 的 srcdoc
-3. iframe 加载后注入 `window.pluginAPI` 对象，提供 `call()`、`get_plugin_config()`、`set_plugin_config()`、`open_url()`、`open_folder_dialog()`、`open_file_dialog()`、`write_file()`
+插件前端通过 **iframe + `wtplugin://` 自定义协议**渲染（安全隔离架构）：
+1. 主程序注册 `wtplugin://` 协议（Windows 上为 `http://wtplugin.localhost`），按需伺服已安装插件的 `assets/` 目录（仅允许 `/{id}/assets/{asset}` 路径，canonical 校验防穿越/符号链接）
+2. `PluginPlaceholder` 用 `sandbox="allow-scripts"` 的 iframe 加载 `wtplugin://{id}/assets/index.html` —— 插件文档为**不透明源**，无法访问宿主 DOM/localStorage/Tauri IPC
+3. 协议伺服的 index.html 末尾自动追加引导脚本（`__wt_bootstrap.js`）与宿主样式（`__wt_host.css`，编译期内嵌 plugin-ui.css + tokens.css）
+4. 插件在**独立源**下通过 `window.pluginAPI`（postMessage 请求桥，reqId 匹配）调用宿主能力：`call()`、`get_plugin_config()`、`set_plugin_config()`、`open_url()`、`open_folder_dialog()`、`open_file_dialog()`、`write_file()`；宿主窗口 CSP 见 tauri.conf.json（`withGlobalTauri` 已关闭，宿主与插件间无直接 Tauri IPC 通道）
 
 ### 主题系统
 
