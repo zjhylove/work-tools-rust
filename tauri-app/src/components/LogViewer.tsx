@@ -29,7 +29,7 @@ const LogViewer: React.FC<LogViewerProps> = ({ onClose }) => {
   const [pluginFilter, setPluginFilter] = useState("");
   const [autoRefresh, setAutoRefresh] = useState(true);
   const containerRef = useRef<HTMLDivElement>(null);
-  const prevLogsRef = useRef<string>("");
+  const lastFingerprintRef = useRef("");
 
   const fetchLogs = useCallback(async () => {
     try {
@@ -37,9 +37,15 @@ const LogViewer: React.FC<LogViewerProps> = ({ onClose }) => {
       if (levelFilter) query.level = levelFilter;
       if (pluginFilter) query.plugin = pluginFilter;
       const logs = await invoke<LogEntry[]>("get_logs", { query });
-      const snapshot = JSON.stringify(logs);
-      if (snapshot !== prevLogsRef.current) {
-        prevLogsRef.current = snapshot;
+      // 廉价指纹（条数 + 首尾条时间/消息）代替整表 JSON.stringify 比对
+      const fingerprint = [
+        logs.length,
+        logs[0]?.timestamp ?? "",
+        logs[0]?.message ?? "",
+        logs[logs.length - 1]?.timestamp ?? "",
+      ].join("|");
+      if (fingerprint !== lastFingerprintRef.current) {
+        lastFingerprintRef.current = fingerprint;
         setAllLogs(logs);
       }
     } catch (e) {
@@ -120,7 +126,7 @@ const LogViewer: React.FC<LogViewerProps> = ({ onClose }) => {
               try {
                 await invoke("clear_logs");
                 setAllLogs([]);
-                prevLogsRef.current = "";
+                lastFingerprintRef.current = "";
               } catch (e) {
                 devError("清理日志失败:", e);
               }

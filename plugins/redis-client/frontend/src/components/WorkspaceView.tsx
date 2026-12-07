@@ -3,6 +3,7 @@ import { SavedConnection } from '../types';
 import { ConnectionBar } from './ConnectionBar';
 import { KeyPanel } from './KeyPanel';
 import { DetailPanel } from './DetailPanel';
+import { DeleteConfirm } from './modals/DeleteConfirm';
 import { useKeys } from '../hooks/useKeys';
 import { useKeyDetail } from '../hooks/useKeyDetail';
 import { call } from '../api';
@@ -31,6 +32,7 @@ export function WorkspaceView({ savedConns, currentConnectionId, onDisconnect, o
   const [multiSelect, setMultiSelect] = useState<Set<string>>(new Set());
   const [pattern, setPattern] = useState('*');
   const [deleteProgress, setDeleteProgress] = useState<{ prefix: string; scanned: number; phase: 'scanning' | 'deleting' } | null>(null);
+  const [confirmState, setConfirmState] = useState<{ message: string; onConfirm: () => void } | null>(null);
 
   const handleScan = useCallback((p: string) => {
     setPattern(p);
@@ -120,6 +122,39 @@ export function WorkspaceView({ savedConns, currentConnectionId, onDisconnect, o
     scan(pattern, false);
   }, [scan, pattern]);
 
+  // ── 确认拦截：删除属不可逆操作，先弹确认再执行 ──
+
+  const requestDeleteKey = useCallback((key: string) => {
+    setConfirmState({
+      message: `删除 key "${key}"`,
+      onConfirm: () => handleCtxDeleteKey(key),
+    });
+  }, [handleCtxDeleteKey]);
+
+  const requestDeleteFolder = useCallback((prefix: string) => {
+    const name = prefix.replace(/:$/, '');
+    setConfirmState({
+      message: `将扫描并删除目录 "${name}" 下所有 key（含子目录）`,
+      onConfirm: () => handleCtxDeleteFolder(prefix),
+    });
+  }, [handleCtxDeleteFolder]);
+
+  const requestDeleteSelected = useCallback(() => {
+    if (multiSelect.size === 0) return;
+    setConfirmState({
+      message: `删除选中的 ${multiSelect.size} 个 key`,
+      onConfirm: () => handleDeleteSelected(),
+    });
+  }, [multiSelect, handleDeleteSelected]);
+
+  const requestDetailDeleteKey = useCallback(() => {
+    if (!selectedKey) return;
+    setConfirmState({
+      message: `删除 key "${selectedKey}"`,
+      onConfirm: () => handleDeleteKey(),
+    });
+  }, [selectedKey, handleDeleteKey]);
+
   return (
     <>
       <div className="main-layout">
@@ -135,16 +170,28 @@ export function WorkspaceView({ savedConns, currentConnectionId, onDisconnect, o
               setMultiSelect(prev => { const n = new Set(prev); n.has(k) ? n.delete(k) : n.add(k); return n; });
             }}
             onScan={handleScan} onLoadMore={handleLoadMore}
-            onDeleteSelected={handleDeleteSelected}
-            onDeleteKey={handleCtxDeleteKey}
-            onDeleteFolder={handleCtxDeleteFolder}
+            onDeleteSelected={requestDeleteSelected}
+            onDeleteKey={requestDeleteKey}
+            onDeleteFolder={requestDeleteFolder}
             onLoadFolder={handleLoadFolder} />
         </div>
         <DetailPanel selectedKey={selectedKey} keyDetail={keyDetail} valueData={valueData}
           detailLoading={detailLoading}
-          onDeleteKey={handleDeleteKey} onSaveString={handleSaveString}
+          onDeleteKey={requestDetailDeleteKey} onSaveString={handleSaveString}
           onSetHashField={handleSetHashField} onDelHashField={handleDelHashField} />
       </div>
+
+      {confirmState && (
+        <DeleteConfirm
+          message={confirmState.message}
+          onConfirm={() => {
+            const act = confirmState.onConfirm;
+            setConfirmState(null);
+            act();
+          }}
+          onCancel={() => setConfirmState(null)}
+        />
+      )}
 
       {deleteProgress && (
         <div className="modal-overlay">

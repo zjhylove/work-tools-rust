@@ -170,7 +170,15 @@ export default function App() {
                   key={plugin.id}
                   className={`sidebar-item sidebar-item--reveal${selectedPlugin === plugin.id ? " active" : ""}`}
                   title={plugin.description}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => openPlugin(plugin.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      openPlugin(plugin.id);
+                    }
+                  }}
                   style={{ animationDelay: `${i * 40}ms` }}
                 >
                   <div className="sidebar-item-icon">

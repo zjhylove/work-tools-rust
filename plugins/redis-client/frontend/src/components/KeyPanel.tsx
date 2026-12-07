@@ -66,9 +66,9 @@ export function KeyPanel({ tree, selectedKey, expandedPaths, scanLoading, hasSca
       <div className="panel-header">
         <input type="text" value={search} onChange={e => setSearch(e.target.value)}
           placeholder="搜索 key (* 通配)" onKeyDown={e => { if (e.key === 'Enter') handleSearch(); }} />
-        <button onClick={handleSearch} disabled={scanLoading} title="搜索">🔍</button>
+        <button onClick={handleSearch} disabled={scanLoading} title="搜索" aria-label="搜索 key">🔍</button>
         <button className={batchMode ? 'active' : ''} onClick={() => { setBatchMode(!batchMode); }}
-          title="批量选择">☐</button>
+          title="批量选择" aria-label="批量选择模式">☐</button>
       </div>
 
       {batchMode && multiSelect.size > 0 && (

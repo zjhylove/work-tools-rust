@@ -28,6 +28,15 @@ export function ConnectionEdit({ connId, onClose, onSave }: Props) {
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  // ESC 关闭（遮罩不响应点击关闭，避免编辑中的表单被误触丢失）
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   useEffect(() => {
     if (connId) {
       (async () => {

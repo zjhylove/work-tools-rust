@@ -39,21 +39,24 @@ function App() {
     return `${(bytes / 1024).toFixed(1)} KB`;
   }, [jsonText]);
 
-  // 实时验证 JSON
+  // 实时验证 JSON（300ms 防抖：避免每次键击触发双重 parse + 全树重渲染）
   useEffect(() => {
-    const validation = validateJson(jsonText);
-    setError(validation);
+    const timer = setTimeout(() => {
+      const validation = validateJson(jsonText);
+      setError(validation);
 
-    if (validation.valid) {
-      try {
-        const parsed = JSON.parse(jsonText);
-        setParsedData(parsed);
-      } catch (e) {
-        // 解析失败,保持原状
+      if (validation.valid) {
+        try {
+          const parsed = JSON.parse(jsonText);
+          setParsedData(parsed);
+        } catch (e) {
+          // 解析失败,保持原状
+        }
+      } else {
+        setParsedData(null);
       }
-    } else {
-      setParsedData(null);
-    }
+    }, 300);
+    return () => clearTimeout(timer);
   }, [jsonText]);
 
   // 处理工具栏操作

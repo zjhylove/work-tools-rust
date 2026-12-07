@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+
 interface Props {
   message: string;
   onConfirm: () => void;
@@ -5,6 +7,15 @@ interface Props {
 }
 
 export function DeleteConfirm({ message, onConfirm, onCancel }: Props) {
+  // ESC 关闭确认弹窗
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCancel();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onCancel]);
+
   return (
     <div className="modal-overlay" onClick={onCancel}>
       <div className="modal-content modal-sm" onClick={e => e.stopPropagation()}>

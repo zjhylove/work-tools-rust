@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import "./host-toast.css";
 import { toast } from "../utils/toast";
+import "./Dialog.css";
 import "./PluginStore.css";
 import type { PluginManifest, InstalledPlugin, StorePluginInfo } from "../types/plugin";
 
@@ -15,6 +16,16 @@ export default function PluginStore(props: PluginStoreProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [importing, setImporting] = useState(false);
+  const [confirmUninstall, setConfirmUninstall] = useState<StorePluginInfo | null>(null);
+
+  // ESC 关闭卸载确认弹窗
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setConfirmUninstall(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // 加载可用插件列表
   const loadPlugins = async () => {
@@ -167,13 +178,53 @@ export default function PluginStore(props: PluginStoreProps) {
                 </div>
                 <button
                   className={`action-button ${plugin.installed ? "uninstall" : "install"}`}
-                  onClick={() => togglePlugin(plugin)}
+                  onClick={() =>
+                    plugin.installed ? setConfirmUninstall(plugin) : togglePlugin(plugin)
+                  }
                 >
                   {plugin.installed ? "卸载" : "安装"}
                 </button>
               </div>
             ))
           )}
+        </div>
+      )}
+
+      {/* 卸载确认弹窗 — 不可逆操作必须确认 */}
+      {confirmUninstall && (
+        <div className="dialog-overlay" onClick={() => setConfirmUninstall(null)}>
+          <div className="dialog-content" onClick={(e) => e.stopPropagation()}>
+            <div className="dialog-header">
+              <h2>确认卸载插件</h2>
+              <button className="dialog-close" onClick={() => setConfirmUninstall(null)}>
+                ✕
+              </button>
+            </div>
+            <div className="dialog-body">
+              <p>
+                即将卸载插件 <strong>{confirmUninstall.name}</strong>
+                （v{confirmUninstall.version}）。
+              </p>
+              <p style={{ color: "var(--error-text)" }}>
+                插件的动态库与前端资源将被删除，此操作不可撤销。
+              </p>
+            </div>
+            <div className="dialog-footer">
+              <button className="btn btn-secondary" onClick={() => setConfirmUninstall(null)}>
+                取消
+              </button>
+              <button
+                className="btn btn-danger"
+                onClick={() => {
+                  const target = confirmUninstall;
+                  setConfirmUninstall(null);
+                  togglePlugin(target);
+                }}
+              >
+                确认卸载
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

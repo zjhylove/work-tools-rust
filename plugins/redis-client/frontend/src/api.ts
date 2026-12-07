@@ -8,20 +8,10 @@ declare global {
 
 type ApiResult = Record<string, unknown>;
 
-function waitForAPI(): Promise<NonNullable<typeof window.pluginAPI>> {
-  return new Promise((resolve, reject) => {
-    if (window.pluginAPI) return resolve(window.pluginAPI);
-    let elapsed = 0;
-    const t = setInterval(() => {
-      if (window.pluginAPI) { clearInterval(t); resolve(window.pluginAPI); }
-      elapsed += 50;
-      if (elapsed >= 5000) { clearInterval(t); reject(new Error('pluginAPI 注入超时')); }
-    }, 50);
-  });
-}
-
 export async function call(method: string, params?: Record<string, unknown>): Promise<ApiResult> {
-  const api = await waitForAPI();
+  // pluginAPI 由宿主引导脚本在插件代码执行前同步注入，无需轮询等待
+  const api = window.pluginAPI;
+  if (!api) throw new Error('pluginAPI 未初始化');
   const r = await api.call('redis-client', method, params || {});
   return (r ?? {}) as ApiResult;
 }

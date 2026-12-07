@@ -15,6 +15,19 @@ export default function TabSshForward() {
   const [isNewRule, setIsNewRule] = useState(false);
   const [editingConn, setEditingConn] = useState<{ id?: string; name: string; host: string; port: number; username: string; password: string } | null>(null);
   const [connectingId, setConnectingId] = useState<string | null>(null);
+  const [confirmState, setConfirmState] = useState<{ message: string; onConfirm: () => void } | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      // ESC 依次关闭最上层的弹窗（确认 > 编辑）
+      if (confirmState) setConfirmState(null);
+      else if (editingRule) { setEditingRule(null); setIsNewRule(false); }
+      else if (editingConn) setEditingConn(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [confirmState, editingConn, editingRule]);
 
   const call = useCallback(async (method: string, params?: unknown) => {
     return await window.pluginAPI.call(PLUGIN_ID, method, (params ?? {}) as Record<string, unknown>);
@@ -34,7 +47,20 @@ export default function TabSshForward() {
     Promise.allSettled([loadConnections(), loadRules()]).then(() => {});
   }, []);
 
+  // pane 可见性：宿主用 display:none 隐藏非活跃插件 pane，
+  // 此时 body 无布局，IntersectionObserver 报告不可见 → 暂停轮询省 IPC
+  const [paneVisible, setPaneVisible] = useState(true);
   useEffect(() => {
+    const io = new IntersectionObserver(
+      (entries) => setPaneVisible(entries.some((en) => en.isIntersecting)),
+      { threshold: 0 },
+    );
+    io.observe(document.body);
+    return () => io.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!paneVisible) return;
     const hasReconnecting = connections.some(c => c.status === "Reconnecting");
     if (!hasReconnecting) return;
     const timer = setInterval(async () => {
@@ -42,7 +68,7 @@ export default function TabSshForward() {
       setConnections(list);
     }, 5000);
     return () => clearInterval(timer);
-  }, [connections]);
+  }, [connections, paneVisible]);
 
   const handleConnect = async (connectionId: string) => {
     setConnectingId(connectionId);
@@ -143,6 +169,22 @@ export default function TabSshForward() {
     } catch (e: unknown) { window.WorkTools.toast.error(`删除失败: ${e}`); }
   };
 
+  // ── 确认拦截：删除属不可逆操作，先弹确认再执行 ──
+
+  const requestRemoveConnection = (c: SshStatus) => {
+    setConfirmState({
+      message: `删除 SSH 连接 "${c.connection_name}"？关联的转发规则将一并删除。`,
+      onConfirm: () => handleRemoveConnection(c.connection_id!),
+    });
+  };
+
+  const requestDeleteRule = (r: ForwardRule) => {
+    setConfirmState({
+      message: `删除转发规则 "${r.name}"（${r.local_host}:${r.local_port} → ${r.remote_host}:${r.remote_port}）？`,
+      onConfirm: () => handleDeleteRule(r.id),
+    });
+  };
+
   const handleImport = () => {
     const input = document.createElement("input");
     input.type = "file";
@@ -222,7 +264,7 @@ export default function TabSshForward() {
                       <button className="btn btn-primary btn-sm" onClick={() => handleConnect(c.connection_id!)}>连接</button>
                     )}
                     <button className="btn btn-secondary btn-sm" style={{marginLeft:4}} onClick={() => handleEditConnection(c.connection_id!)}>编辑</button>
-                    <button className="btn btn-danger btn-sm" style={{marginLeft:4}} onClick={() => handleRemoveConnection(c.connection_id!)}>删除</button>
+                    <button className="btn btn-danger btn-sm" style={{marginLeft:4}} onClick={() => requestRemoveConnection(c)}>删除</button>
                   </td>
                 </tr>
               ))}
@@ -271,7 +313,7 @@ export default function TabSshForward() {
                 {!selectedConnId && <td>{getConnectionName(r.ssh_connection_id)}</td>}
                 <td>
                   <button className="btn btn-secondary btn-sm" onClick={() => { setEditingRule(r); setIsNewRule(false); }} style={{marginRight:4}}>编辑</button>
-                  <button className="btn btn-danger btn-sm" onClick={() => handleDeleteRule(r.id)}>删除</button>
+                  <button className="btn btn-danger btn-sm" onClick={() => requestDeleteRule(r)}>删除</button>
                 </td>
               </tr>
             ))}
@@ -315,6 +357,28 @@ export default function TabSshForward() {
             <div className="modal-actions">
               <button className="btn btn-secondary" onClick={() => { setEditingRule(null); setIsNewRule(false); }}>取消</button>
               <button className="btn btn-primary" onClick={handleSaveRule}>保存</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 删除确认弹窗 — 不可逆操作必须确认 */}
+      {confirmState && (
+        <div className="modal-overlay" onClick={() => setConfirmState(null)}>
+          <div className="modal" onClick={e => e.stopPropagation()}>
+            <h3>确认删除</h3>
+            <p style={{ color: "var(--text-secondary)", margin: "12px 0 4px" }}>{confirmState.message}</p>
+            <p style={{ color: "var(--error-text)", margin: "0 0 8px" }}>此操作不可撤销</p>
+            <div className="modal-actions">
+              <button className="btn btn-secondary" onClick={() => setConfirmState(null)}>取消</button>
+              <button
+                className="btn btn-danger"
+                onClick={() => {
+                  const act = confirmState.onConfirm;
+                  setConfirmState(null);
+                  act();
+                }}
+              >确认删除</button>
             </div>
           </div>
         </div>
