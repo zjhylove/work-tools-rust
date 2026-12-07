@@ -73,7 +73,7 @@ jobs:
         shell: bash
 
       - name: Run tests
-        run: cargo test --workspace --exclude redis-client
+        run: cargo test --workspace
 
       - name: Build Rust workspace (plugins + tauri)
         run: cargo build --release
@@ -103,8 +103,30 @@ jobs:
         if: matrix.os == 'windows'
         run: |
           New-Item -ItemType Directory -Force -Path target/release/bundle
-          Get-ChildItem -Path plugins -Recurse -Filter "*.wtplugin.zip" | Compress-Archive -DestinationPath "target/release/bundle/plugins-${{ matrix.os }}.zip"
+          # 用 bsdtar 生成 zip：Compress-Archive 会写出反斜杠路径条目，
+          # 破坏解压与插件安装器校验
+          $zips = Get-ChildItem -Path plugins -Recurse -Filter "*.wtplugin.zip" |
+            ForEach-Object { $_.FullName -replace '\\', '/' }
+          tar -a -c -f "target/release/bundle/plugins-${{ matrix.os }}.zip" -C . $zips
         shell: pwsh
+
+      - name: Verify plugin bundle zip entries
+        shell: bash
+        run: |
+          python - <<'EOF'
+          import glob, sys, zipfile
+          bad = []
+          for f in glob.glob("target/release/bundle/plugins-*.zip"):
+              with zipfile.ZipFile(f) as z:
+                  names = z.namelist()
+                  slash = [n for n in names if "\\" in n]
+                  if slash:
+                      bad.append((f, slash[:3]))
+                  print(f, len(names), "entries")
+          if bad:
+              print("BAD (backslash entries):", bad)
+              sys.exit(1)
+          EOF
 
       - name: Build Tauri app
         uses: tauri-apps/tauri-action@v0

@@ -21,8 +21,17 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use zip::ZipArchive;
+
+/// 插件包最大体积（压缩后字节）
+const MAX_PACKAGE_BYTES: usize = 256 * 1024 * 1024;
+/// 包内最大条目数
+const MAX_ENTRIES: usize = 10_000;
+/// 解压后累计大小上限（防 zip bomb）
+const MAX_TOTAL_UNCOMPRESSED: u64 = 1024 * 1024 * 1024;
+/// 可选校验和清单文件名（行格式同 sha256sum 输出：`<hex>␠␠<相对路径>`）
+const CHECKSUM_FILE: &str = "checksums.sha256";
 
 /// 插件包结构
 /// 包含已解析的 manifest 和原始的 ZIP 字节数据
@@ -145,9 +154,26 @@ impl PluginPackage {
     /// `Cursor::new(data)` 将字节数组包装为一个实现了 `Read` + `Seek` trait 的类型。
     /// 这使得我们可以像操作文件一样操作内存中的数据。
     pub fn from_zip_bytes(data: &[u8]) -> Result<Self> {
+        // 上限防护：超大包直接拒绝（zip bomb 的第一步防线）
+        if data.len() > MAX_PACKAGE_BYTES {
+            anyhow::bail!(
+                "插件包过大（{} 字节，上限 {} 字节）",
+                data.len(),
+                MAX_PACKAGE_BYTES
+            );
+        }
+
         // `Cursor` 允许在内存中的字节数组上进行文件操作
         let cursor = Cursor::new(data);
         let mut archive = ZipArchive::new(cursor).context("解析 ZIP 文件失败")?;
+
+        if archive.len() > MAX_ENTRIES {
+            anyhow::bail!(
+                "插件包条目过多（{} 个，上限 {} 个）",
+                archive.len(),
+                MAX_ENTRIES
+            );
+        }
 
         // 从 ZIP 中读取 manifest.json
         // `by_name` 在 ZIP 条目中按文件名查找
@@ -186,6 +212,9 @@ impl PluginPackage {
             .canonicalize()
             .context("无法解析插件目录绝对路径")?;
 
+        let mut total_uncompressed: u64 = 0;
+        let mut checksum_data: Option<String> = None;
+
         for i in 0..archive.len() {
             let mut entry = archive
                 .by_index(i)
@@ -203,10 +232,26 @@ impl PluginPackage {
                 anyhow::bail!("插件包包含路径穿越条目: {} -> {:?}", entry.name(), target);
             }
 
+            // 累计解压大小上限（zip bomb 防线：压缩包小、解压巨大）
+            total_uncompressed = total_uncompressed.saturating_add(entry.size());
+            if total_uncompressed > MAX_TOTAL_UNCOMPRESSED {
+                anyhow::bail!(
+                    "插件包解压后总量超限（> {} 字节），疑似 zip bomb",
+                    MAX_TOTAL_UNCOMPRESSED
+                );
+            }
+
             if entry.is_dir() {
                 std::fs::create_dir_all(&target)
                     .with_context(|| format!("创建目录 {:?} 失败", target))?;
             } else {
+                // 捕获可选校验和清单的内容
+                if entry.name() == CHECKSUM_FILE {
+                    let mut buf = String::new();
+                    if std::io::Read::read_to_string(&mut entry, &mut buf).is_ok() {
+                        checksum_data = Some(buf);
+                    }
+                }
                 if let Some(parent) = target.parent() {
                     std::fs::create_dir_all(parent)
                         .with_context(|| format!("创建父目录 {:?} 失败", parent))?;
@@ -218,7 +263,52 @@ impl PluginPackage {
             }
         }
 
+        // 可选校验和验证：包内附带 checksums.sha256 时校验动态库完整性
+        if let Some(data) = checksum_data {
+            self.verify_checksums(&canonical_dir, &data)?;
+        }
+
         tracing::info!("插件 {} 安装成功", self.manifest.id);
+        Ok(())
+    }
+
+    /// 校验包内可选的 checksums.sha256（格式同 sha256sum 输出）。
+    /// 只校验当前平台的动态库；清单缺失或未列出动态库时跳过（可选机制）。
+    fn verify_checksums(&self, plugin_dir: &Path, content: &str) -> Result<()> {
+        use sha2::{Digest, Sha256};
+
+        let Some(lib_name) = self.manifest.get_library_filename() else {
+            return Ok(());
+        };
+        let expected = content
+            .lines()
+            .filter_map(|line| {
+                // sha256sum 行格式：`<hex>␠␠<文件名>`
+                let (hex, path) = line.split_once("  ")?;
+                if path.trim().eq_ignore_ascii_case(lib_name) {
+                    Some(hex.trim().to_ascii_lowercase())
+                } else {
+                    None
+                }
+            })
+            .next();
+        let Some(expected) = expected else {
+            tracing::debug!("checksums.sha256 未列出动态库，跳过校验");
+            return Ok(());
+        };
+
+        let lib_path = plugin_dir.join(lib_name);
+        let bytes = std::fs::read(&lib_path)
+            .with_context(|| format!("读取动态库失败: {:?}", lib_path))?;
+        let actual = hex::encode(Sha256::digest(&bytes));
+        if actual != expected {
+            anyhow::bail!(
+                "动态库 SHA256 校验不匹配（期望 {}，实际 {}）—— 插件包可能被篡改或损坏",
+                &expected[..12.min(expected.len())],
+                &actual[..12.min(actual.len())]
+            );
+        }
+        tracing::info!("动态库校验和验证通过");
         Ok(())
     }
 
@@ -233,22 +323,6 @@ impl PluginPackage {
         } else {
             None
         }
-    }
-
-    /// 获取动态库的完整路径（插件目录 + 库文件名）
-    #[allow(dead_code)]
-    pub fn get_library_path(&self, plugin_dir: &Path) -> Result<PathBuf> {
-        let lib_name = self
-            .get_library_filename()
-            .ok_or_else(|| anyhow::anyhow!("当前平台不受支持"))?;
-
-        Ok(plugin_dir.join(lib_name))
-    }
-
-    /// 获取前端资源目录路径
-    #[allow(dead_code)]
-    pub fn get_assets_dir(&self, plugin_dir: &Path) -> PathBuf {
-        plugin_dir.join("assets")
     }
 
     /// 验证插件包完整性
@@ -384,6 +458,67 @@ mod tests {
         let data = make_test_zip(&dir, "test-plugin", None);
         let pkg = PluginPackage::from_zip_bytes(&data).unwrap();
         assert!(pkg.validate().is_ok());
+    }
+
+    /// 当前平台动态库在 make_test_zip 夹具中的文件名与内容
+    fn fixture_platform_lib(id: &str) -> (String, &'static [u8]) {
+        if cfg!(target_os = "windows") {
+            (format!("{id}.dll"), b"dll_data")
+        } else if cfg!(target_os = "macos") {
+            (format!("lib{id}.dylib"), b"dylib_data")
+        } else {
+            (format!("lib{id}.so"), b"")
+        }
+    }
+
+    #[test]
+    fn test_checksum_valid_passes() {
+        use sha2::{Digest, Sha256};
+
+        let dir = TempDir::new().unwrap();
+        let (lib_name, lib_data) = fixture_platform_lib("sum-ok");
+        let good = hex::encode(Sha256::digest(lib_data));
+        let sidecar = format!("{good}  {lib_name}\n");
+        let data =
+            make_test_zip(&dir, "sum-ok", Some(("checksums.sha256", sidecar.as_bytes())));
+
+        let pkg = PluginPackage::from_zip_bytes(&data).unwrap();
+        let out = TempDir::new().unwrap();
+        assert!(pkg.install(out.path()).is_ok(), "校验和匹配应允许安装");
+    }
+
+    #[test]
+    fn test_checksum_mismatch_rejected() {
+        use sha2::{Digest, Sha256};
+
+        let dir = TempDir::new().unwrap();
+        let (lib_name, _) = fixture_platform_lib("sum-bad");
+        let wrong = hex::encode(Sha256::digest(b"tampered-content"));
+        let sidecar = format!("{wrong}  {lib_name}\n");
+        let data =
+            make_test_zip(&dir, "sum-bad", Some(("checksums.sha256", sidecar.as_bytes())));
+
+        let pkg = PluginPackage::from_zip_bytes(&data).unwrap();
+        let out = TempDir::new().unwrap();
+        let result = pkg.install(out.path());
+        assert!(result.is_err(), "校验和不匹配必须拒绝安装");
+        assert!(result.unwrap_err().to_string().contains("校验"));
+    }
+
+    #[test]
+    fn test_entry_count_cap() {
+        let dir = TempDir::new().unwrap();
+        let zip_path = dir.path().join("many.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
+        // MAX_ENTRIES = 10_000，这里写 10_001 个条目
+        for i in 0..=10_000 {
+            zip.start_file(format!("f{i}.txt"), zip::write::FileOptions::<()>::default())
+                .unwrap();
+            zip.write_all(b"x").unwrap();
+        }
+        zip.finish().unwrap();
+        let data = std::fs::read(&zip_path).unwrap();
+        assert!(PluginPackage::from_zip_bytes(&data).is_err(), "条目超限应拒绝");
     }
 
     #[test]

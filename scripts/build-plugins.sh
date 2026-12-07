@@ -27,7 +27,7 @@ detect_platform() {
         Linux)
             echo "linux"
             ;;
-        MINGW*|MSYS*|CYGWIN*)
+        MINGW*|MSYS*|CYGWIN*|Windows_NT*)
             echo "windows"
             ;;
         *)
@@ -112,14 +112,31 @@ build_plugin() {
 
     cp "${TARGET_DIR}/${lib_name}" .
 
+    # 生成动态库 SHA256 校验和（可选机制：安装时由主程序验证完整性）
+    rm -f checksums.sha256
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$lib_name" > checksums.sha256
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$lib_name" > checksums.sha256
+    fi
+
     # 打包
-    zip -r "$package_name" \
-        manifest.json \
-        "$lib_name" \
-        assets/ > /dev/null 2>&1 || true
+    if [ -f checksums.sha256 ]; then
+        zip -r "$package_name" \
+            manifest.json \
+            "$lib_name" \
+            checksums.sha256 \
+            assets/ > /dev/null 2>&1 || true
+    else
+        zip -r "$package_name" \
+            manifest.json \
+            "$lib_name" \
+            assets/ > /dev/null 2>&1 || true
+    fi
 
     # 清理临时文件
     rm -f "$lib_name"
+    rm -f checksums.sha256
 
     # 显示包信息
     if [ -f "$package_name" ]; then
@@ -158,7 +175,7 @@ main() {
     # 编译 Rust 动态库
     echo -e "${YELLOW}[2/4] 编译 Rust 动态库...${NC}"
     cd "${PROJECT_ROOT}"
-    cargo build --release
+    cargo build --release --workspace --exclude work-tools
     echo -e "${GREEN}✓ 动态库编译完成${NC}"
     echo ""
 

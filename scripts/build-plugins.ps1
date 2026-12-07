@@ -114,11 +114,16 @@ function Build-Plugin {
 
     Copy-Item $libPath .
 
+    # 生成动态库 SHA256 校验和（可选机制：安装时由主程序验证完整性）
+    $hash = (Get-FileHash -Algorithm SHA256 $libName).Hash.ToLower()
+    "$hash  $libName" | Out-File -FilePath checksums.sha256 -Encoding ascii
+
     # 打包 (使用 PowerShell 原生 Compress-Archive)
-    Compress-Archive -Path manifest.json, $libName, assets -DestinationPath $packageName -Force
+    Compress-Archive -Path manifest.json, $libName, checksums.sha256, assets -DestinationPath $packageName -Force
 
     # 清理临时文件
     Remove-Item -Force $libName
+    Remove-Item -Force checksums.sha256 -ErrorAction SilentlyContinue
 
     # 显示包信息
     if (Test-Path $packageName) {
@@ -152,10 +157,11 @@ function Main {
     }
     Write-Host ""
 
-    # 编译 Rust 动态库
+    # 编译 Rust 动态库（排除主程序 work-tools —— 主程序由 tauri CLI 构建，
+    # 裸 release 构建会产出 dev 模式 exe，覆盖后应用将加载 localhost:1420）
     Write-Host "[2/4] 编译 Rust 动态库..." -ForegroundColor Yellow
     Push-Location $PROJECT_ROOT
-    cargo build --release
+    cargo build --release --exclude work-tools
     Pop-Location
     Write-Host "✓ 动态库编译完成" -ForegroundColor Green
     Write-Host ""

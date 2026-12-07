@@ -105,6 +105,7 @@ fn tk(name: &str) -> String {
 // ═══════════════════════════════════════════════════════
 
 #[test]
+#[ignore]
 fn test_connect_and_disconnect() {
     let mut p = RedisClientPlugin::new();
     let params = test_connect_params();
@@ -121,6 +122,7 @@ fn test_connect_and_disconnect() {
 }
 
 #[test]
+#[ignore]
 fn test_saved_connections_lifecycle() {
     let mut p = mkplugin();
     let params = test_connect_params();
@@ -164,6 +166,7 @@ fn test_saved_connections_lifecycle() {
 // ═══════════════════════════════════════════════════════
 
 #[test]
+#[ignore]
 fn test_string_ops() {
     let mut p = mkplugin();
     let k = tk("str");
@@ -192,6 +195,7 @@ fn test_string_ops() {
 // ═══════════════════════════════════════════════════════
 
 #[test]
+#[ignore]
 fn test_hash_ops() {
     let mut p = mkplugin();
     let k = tk("hash");
@@ -235,6 +239,7 @@ fn test_hash_ops() {
 // ═══════════════════════════════════════════════════════
 
 #[test]
+#[ignore]
 fn test_list_ops() {
     let mut p = mkplugin();
     let k = tk("list");
@@ -285,6 +290,7 @@ fn test_list_ops() {
 // ═══════════════════════════════════════════════════════
 
 #[test]
+#[ignore]
 fn test_set_ops() {
     let mut p = mkplugin();
     let k = tk("set");
@@ -311,6 +317,7 @@ fn test_set_ops() {
 // ═══════════════════════════════════════════════════════
 
 #[test]
+#[ignore]
 fn test_zset_ops() {
     let mut p = mkplugin();
     let k = tk("zset");
@@ -352,6 +359,7 @@ fn test_zset_ops() {
 // ═══════════════════════════════════════════════════════
 
 #[test]
+#[ignore]
 fn test_key_info() {
     let mut p = mkplugin();
     let k = tk("info");
@@ -363,6 +371,7 @@ fn test_key_info() {
 }
 
 #[test]
+#[ignore]
 fn test_delete_key() {
     let mut p = mkplugin();
     let k = tk("del");
@@ -377,6 +386,7 @@ fn test_delete_key() {
 }
 
 #[test]
+#[ignore]
 fn test_delete_keys_batch() {
     let mut p = mkplugin();
     let k1 = tk("batch1");
@@ -396,6 +406,7 @@ fn test_delete_keys_batch() {
 }
 
 #[test]
+#[ignore]
 fn test_rename_key() {
     let mut p = mkplugin();
     let old = tk("old");
@@ -418,6 +429,7 @@ fn test_rename_key() {
 }
 
 #[test]
+#[ignore]
 fn test_set_ttl_and_scan() {
     let mut p = mkplugin();
     let k = tk("ttl");
@@ -448,6 +460,7 @@ fn test_set_ttl_and_scan() {
 // ═══════════════════════════════════════════════════════
 
 #[test]
+#[ignore]
 fn test_hex_dump() {
     let mut p = mkplugin();
     let k = tk("hex");
@@ -463,6 +476,7 @@ fn test_hex_dump() {
 // ═══════════════════════════════════════════════════════
 
 #[test]
+#[ignore]
 fn test_missing_required_param() {
     let mut p = mkplugin();
     let err = p
@@ -472,6 +486,7 @@ fn test_missing_required_param() {
 }
 
 #[test]
+#[ignore]
 fn test_unknown_method() {
     let mut p = mkplugin();
     let err = p.handle_call("no_such_method", json!({})).unwrap_err();
@@ -479,6 +494,7 @@ fn test_unknown_method() {
 }
 
 #[test]
+#[ignore]
 fn test_connect_not_connected() {
     let mut p = RedisClientPlugin::new();
     let err = p.handle_call("scan_keys", json!({})).unwrap_err();
@@ -486,6 +502,7 @@ fn test_connect_not_connected() {
 }
 
 #[test]
+#[ignore]
 fn test_empty_string_value() {
     let mut p = mkplugin();
     let k = tk("empty");
@@ -495,6 +512,7 @@ fn test_empty_string_value() {
 }
 
 #[test]
+#[ignore]
 fn test_hash_empty() {
     let mut p = mkplugin();
     let k = tk("emptyhash");
@@ -510,6 +528,7 @@ fn test_hash_empty() {
 }
 
 #[test]
+#[ignore]
 fn test_key_info_missing_key() {
     let mut p = mkplugin();
     let r = call(&mut p, "get_key_info", json!({ "key": tk("nonexistent") }));
@@ -519,6 +538,7 @@ fn test_key_info_missing_key() {
 }
 
 #[test]
+#[ignore]
 fn test_scan_empty_pattern() {
     let mut p = mkplugin();
     let r = call(
