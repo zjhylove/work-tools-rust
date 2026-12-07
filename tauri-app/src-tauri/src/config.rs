@@ -59,7 +59,10 @@ pub fn save_plugin_config(plugin_id: &str, config: &serde_json::Value) -> Result
     let config_path = plugins_dir.join(format!("{}.json", plugin_id));
     let content = serde_json::to_string_pretty(config).context("序列化插件配置失败")?;
 
-    std::fs::write(&config_path, content).context("写入插件配置失败")?;
+    // 原子写入：先写临时文件再 rename，崩溃/断电不会留下半截文件
+    let tmp_path = config_path.with_extension("tmp");
+    std::fs::write(&tmp_path, &content).context("写入临时配置文件失败")?;
+    std::fs::rename(&tmp_path, &config_path).context("替换配置文件失败")?;
 
     Ok(())
 }

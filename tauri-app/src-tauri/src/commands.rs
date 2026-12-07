@@ -25,9 +25,12 @@ use crate::logger::{LogEntry, LOG_RING};
 use crate::plugin_manager::PluginManager;
 use crate::plugin_package::{PluginManifest, PluginPackage};
 use crate::plugin_registry::{InstalledPlugin, PluginRegistry};
+use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::Value;
-use std::sync::Arc;
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::{Arc, LazyLock};
 use tauri::{Manager, State};
 use tokio::fs as tfs;
 
@@ -113,12 +116,8 @@ pub async fn set_plugin_config(plugin_id: String, config: Value) -> Result<(), S
         .await
         .map_err(|e| format!("配置保存任务失败: {}", e))?
         .inspect_err(|e| {
-            tracing::error!(
-                plugin_id = %plugin_id,
-                config = ?config,
-                "保存插件配置失败: {}",
-                e
-            )
+            // 不打印 config 内容 —— 配置可能包含连接密码等敏感信息
+            tracing::error!(plugin_id = %plugin_id, "保存插件配置失败: {}", e)
         })
         .map_err(|e| e.to_string())
 }
@@ -419,6 +418,23 @@ pub async fn read_plugin_asset(plugin_id: String, asset_path: String) -> Result<
     Ok(content)
 }
 
+/// 探测插件入口资产是否存在（供前端在加载 iframe 前区分"未安装"与加载失败）
+#[tauri::command]
+pub async fn plugin_asset_exists(plugin_id: String, asset_path: String) -> Result<bool, String> {
+    if !validate_plugin_id(&plugin_id) {
+        return Err("非法插件 ID 格式".into());
+    }
+    if asset_path.contains("..") {
+        return Err("资源路径不允许包含 ..".into());
+    }
+    let dir = crate::paths::plugins_dir().map_err(|e| format!("获取插件目录失败: {}", e))?;
+    let target = dir.join(&plugin_id).join(&asset_path);
+    Ok(tfs::metadata(&target)
+        .await
+        .map(|m| m.is_file())
+        .unwrap_or(false))
+}
+
 /// 打开外部 URL（在系统默认浏览器中）
 /// 使用 `opener` crate 实现跨平台
 #[tauri::command]
@@ -431,27 +447,59 @@ pub async fn open_url(url: String) -> Result<(), String> {
     opener::open(&url).map_err(|e| format!("打开链接失败: {}", e))
 }
 
+/// 用户通过目录选择对话框明确选择过的目录（canonical 路径白名单）。
+///
+/// `write_file` 允许写入 `~/.worktools/` 内，或这些用户显式授权的目录内 —
+/// 这样插件的"导出到用户选定目录"流程可用，同时避免任意路径写入。
+static PICKED_DIRS: LazyLock<Mutex<HashSet<PathBuf>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+/// 记录用户通过对话框选择的目录（canonicalize 解析符号链接后入白名单）。
+fn remember_picked_dir(dir: &std::path::Path) {
+    match std::fs::canonicalize(dir) {
+        Ok(canonical) => {
+            tracing::info!(dir = %canonical.display(), "目录已加入写入白名单");
+            PICKED_DIRS.lock().insert(canonical);
+        }
+        Err(e) => {
+            tracing::warn!(dir = %dir.display(), "记录用户选择目录失败: {}", e);
+        }
+    }
+}
+
+/// 计算 write_file 允许写入的基准目录列表：
+/// `~/.worktools`（不存在则创建）+ 用户选择过的目录。
+fn allowed_write_bases() -> Result<Vec<PathBuf>, String> {
+    let base = crate::paths::worktools_base().map_err(|e| format!("获取应用目录失败: {}", e))?;
+    std::fs::create_dir_all(&base).map_err(|e| format!("创建应用目录失败: {}", e))?;
+    let canonical_base =
+        std::fs::canonicalize(&base).map_err(|e| format!("解析应用目录失败: {}", e))?;
+
+    let mut bases = vec![canonical_base];
+    bases.extend(PICKED_DIRS.lock().iter().cloned());
+    Ok(bases)
+}
+
 /// 写入文本文件到指定路径
 ///
-/// 仅允许写入 `~/.worktools/` 目录下的路径，防止任意文件写入。
+/// 沙箱规则：仅允许写入 `~/.worktools/` 目录下，或用户通过目录选择对话框
+/// 明确选择过的目录内（`open_folder_dialog` 会把所选目录加入白名单）。
+///
+/// 目标文件可以不存在（导出新文件的常规场景）：校验其父目录存在且在白名单内，
+/// 然后写入解析后的绝对路径。符号链接目标一律拒绝，防止经链接逃逸沙箱。
 #[tauri::command]
 pub async fn write_file(path: String, content: String) -> Result<(), String> {
     tracing::info!(path = %path, size = content.len(), "写入文件");
 
-    // 路径沙箱：仅允许写入 ~/.worktools/ 目录下
-    let canonical_path = tfs::canonicalize(std::path::Path::new(&path))
-        .await
-        .map_err(|e| format!("解析路径失败: {}", e))?;
-    let base = crate::paths::worktools_base().map_err(|e| format!("获取应用目录失败: {}", e))?;
-    let canonical_base = tfs::canonicalize(&base)
-        .await
-        .map_err(|e| format!("解析应用目录失败: {}", e))?;
+    let target = PathBuf::from(&path);
+    let resolved = tokio::task::spawn_blocking(move || -> Result<PathBuf, String> {
+        let bases = allowed_write_bases()?;
+        crate::path_safety::resolve_writable_target(&target, &bases)
+    })
+    .await
+    .map_err(|e| format!("写入校验任务失败: {}", e))??;
 
-    if !canonical_path.starts_with(&canonical_base) {
-        return Err(format!("写入路径超出应用目录范围: {:?}", canonical_path));
-    }
-
-    tfs::write(&canonical_path, &content)
+    tfs::write(&resolved, &content)
         .await
         .map_err(|e| format!("写入文件失败: {}", e))
 }
@@ -474,6 +522,11 @@ pub async fn open_folder_dialog(
 
     // `blocking_pick_folder` 是同步阻塞调用，Tauri 会在后台线程执行
     let folder_path = builder.blocking_pick_folder();
+
+    // 用户显式选择的目录加入 write_file 白名单
+    if let Some(p) = &folder_path {
+        remember_picked_dir(std::path::Path::new(&p.to_string()));
+    }
 
     Ok(folder_path.map(|p| p.to_string()))
 }
@@ -666,7 +719,6 @@ async fn register_and_load_plugin(
 mod tests {
     use super::*;
     use parking_lot::Mutex;
-    use std::path::PathBuf;
 
     // Serialization lock for tests that share global LOG_RING state.
     // Prevents parallel test interference.
@@ -719,79 +771,101 @@ mod tests {
         assert!(!validate_plugin_id("中文插件"));
     }
 
-    // ── write_file sandbox ──────────────────────────────────────────
-    //
-    // We test the sandbox validation logic directly by calling
-    // `write_file` with a real temp dir standing in for worktools_base().
-    // Because `write_file` uses `crate::paths::worktools_base()`, we
-    // create a temp directory that canonicalize resolves to, and rely on
-    // `std::env::set_var("HOME")` or test that paths outside are rejected
-    // based on the canonical comparison.
-    //
-    // However, since `worktools_base()` depends on `directories::UserDirs`
-    // which reads $HOME at runtime, we test the *validation logic* in
-    // isolation by constructing the check directly.
-
-    /// Delegate to the shared path_safety::sandbox_check implementation.
-    fn sandbox_check(target: &std::path::Path, base_dir: &std::path::Path) -> Result<(), String> {
-        crate::path_safety::sandbox_check(target, base_dir)
-    }
+    // ── write_file 目标解析（新文件 + 对话框目录白名单） ─────────────
 
     #[test]
-    fn sandbox_allows_path_inside_base() {
+    fn resolve_writable_target_allows_new_file_in_base() {
         let base = tempfile::tempdir().unwrap();
-        let inner = base.path().join("subdir");
-        std::fs::create_dir_all(&inner).unwrap();
-        assert!(sandbox_check(&inner, base.path()).is_ok());
+        let bases = vec![std::fs::canonicalize(base.path()).unwrap()];
+        std::fs::create_dir_all(base.path().join("export")).unwrap();
+
+        let target = base.path().join("export").join("data.json");
+        let resolved = crate::path_safety::resolve_writable_target(&target, &bases).unwrap();
+        let expected = std::fs::canonicalize(base.path().join("export"))
+            .unwrap()
+            .join("data.json");
+        assert_eq!(resolved, expected);
     }
 
     #[test]
-    fn sandbox_allows_file_inside_base() {
-        let base = tempfile::tempdir().unwrap();
-        let file = base.path().join("file.txt");
-        std::fs::write(&file, "hello").unwrap();
-        assert!(sandbox_check(&file, base.path()).is_ok());
-    }
-
-    #[test]
-    fn sandbox_rejects_path_outside_base() {
+    fn resolve_writable_target_rejects_new_file_outside() {
         let base = tempfile::tempdir().unwrap();
         let other = tempfile::tempdir().unwrap();
-        assert!(sandbox_check(other.path(), base.path()).is_err());
+        let bases = vec![std::fs::canonicalize(base.path()).unwrap()];
+
+        let target = other.path().join("data.json");
+        assert!(crate::path_safety::resolve_writable_target(&target, &bases).is_err());
     }
 
     #[test]
-    fn sandbox_rejects_symlink_escape() {
-        // Duplicated here for regression safety; canonical implementation lives in path_safety.rs
+    fn resolve_writable_target_allows_picked_dir() {
+        let base = tempfile::tempdir().unwrap();
+        let picked = tempfile::tempdir().unwrap();
+        let bases = vec![
+            std::fs::canonicalize(base.path()).unwrap(),
+            std::fs::canonicalize(picked.path()).unwrap(),
+        ];
+
+        let target = picked.path().join("backup.json");
+        assert!(crate::path_safety::resolve_writable_target(&target, &bases).is_ok());
+    }
+
+    #[test]
+    fn resolve_writable_target_rejects_dotdot_file_name() {
+        let base = tempfile::tempdir().unwrap();
+        let bases = vec![std::fs::canonicalize(base.path()).unwrap()];
+        std::fs::create_dir_all(base.path().join("sub")).unwrap();
+
+        let target = base.path().join("sub").join("..");
+        assert!(crate::path_safety::resolve_writable_target(&target, &bases).is_err());
+    }
+
+    #[test]
+    fn resolve_writable_target_rejects_missing_parent() {
+        let base = tempfile::tempdir().unwrap();
+        let bases = vec![std::fs::canonicalize(base.path()).unwrap()];
+
+        let target = base.path().join("no-such-dir").join("data.json");
+        assert!(crate::path_safety::resolve_writable_target(&target, &bases).is_err());
+    }
+
+    #[test]
+    fn resolve_writable_target_rejects_symlink_final_component() {
         let base = tempfile::tempdir().unwrap();
         let other = tempfile::tempdir().unwrap();
+        let bases = vec![std::fs::canonicalize(base.path()).unwrap()];
 
-        let symlink_path = base.path().join("escape");
-        let symlink_result = {
+        let link = base.path().join("escape.json");
+        let created = {
             #[cfg(unix)]
             {
-                std::os::unix::fs::symlink(other.path(), &symlink_path)
+                std::os::unix::fs::symlink(other.path().join("x"), &link)
             }
             #[cfg(windows)]
             {
-                std::os::windows::fs::symlink_dir(other.path(), &symlink_path)
+                std::os::windows::fs::symlink_file(other.path().join("x"), &link)
             }
         };
-        if symlink_result.is_err() {
+        // 无符号链接权限的环境跳过
+        if created.is_err() {
             return;
         }
-        let canonical = std::fs::canonicalize(&symlink_path).unwrap();
-        let canonical_base = std::fs::canonicalize(base.path()).unwrap();
-        if !canonical.starts_with(&canonical_base) {
-            assert!(sandbox_check(&symlink_path, base.path()).is_err());
-        }
+        // 悬空符号链接：target.exists() 为 false，但最后组件是 symlink → 拒绝
+        assert!(crate::path_safety::resolve_writable_target(&link, &bases).is_err());
     }
 
     #[test]
-    fn sandbox_rejects_nonexistent_path() {
-        let base = tempfile::tempdir().unwrap();
-        let ghost = PathBuf::from("/this/absolutely/does/not/exist");
-        assert!(sandbox_check(&ghost, base.path()).is_err());
+    fn remember_picked_dir_adds_canonical_path_to_allowlist() {
+        let dir = tempfile::tempdir().unwrap();
+        remember_picked_dir(dir.path());
+
+        let bases = allowed_write_bases().unwrap();
+        let canonical = std::fs::canonicalize(dir.path()).unwrap();
+        assert!(bases.contains(&canonical));
+
+        // 白名单目录内的新文件可解析
+        let target = dir.path().join("export.json");
+        assert!(crate::path_safety::resolve_writable_target(&target, &bases).is_ok());
     }
 
     // ── read_plugin_asset path traversal ────────────────────────────
