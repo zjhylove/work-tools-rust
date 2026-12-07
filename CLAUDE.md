@@ -29,6 +29,10 @@ cargo test -p db-router -- test_execute     # 按测试名过滤
 # 前端检查
 cd tauri-app && npx tsc --noEmit            # TypeScript 类型检查
 
+# 端到端自动化测试（真实应用 + CDP：沙箱/桥接/主题/剪贴板/迁移，约 6-8 分钟）
+node scripts/e2e-test.mjs                   # 完整流程（构建 → 部署 → 断言 → 恢复现场）
+node scripts/e2e-test.mjs --no-build        # 跳过构建（需已构建过一次）
+
 # 构建
 cd tauri-app && npm run tauri build         # 生产构建 (Tauri 主应用)
 bash scripts/build-plugins.sh               # 一键编译+打包所有插件

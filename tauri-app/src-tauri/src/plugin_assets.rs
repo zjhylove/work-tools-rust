@@ -16,7 +16,10 @@
 //! 路径规则：仅允许 `/{plugin_id}/assets/{asset}`，与磁盘布局一致；
 //! 插件根目录下的其他文件（如数据文件）一律不可达。
 
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::plugin_package::PluginManifest;
 
 use tauri::http::{header, Request, Response, StatusCode};
 
@@ -210,6 +213,7 @@ fn inject_host_tags(html: &[u8]) -> Vec<u8> {
 }
 
 /// 从指定插件根目录伺服请求路径（独立于全局路径便于测试）。
+/// `plugins_base` 下按 manifest.id 解析插件目录（目录名可与 id 不一致）。
 /// 返回 Err((状态码, 错误消息))。
 fn serve_from(plugins_base: &Path, path: &str) -> Result<ServedAsset, (StatusCode, String)> {
     if path == BOOTSTRAP_PATH {
@@ -242,13 +246,14 @@ fn serve_from(plugins_base: &Path, path: &str) -> Result<ServedAsset, (StatusCod
         return Err((StatusCode::BAD_REQUEST, "非法资产路径".to_string()));
     }
 
-    let base = plugins_base.join(plugin_id).join("assets");
-    let target = base.join(&asset_rel);
-    let canonical_base = std::fs::canonicalize(&base)
-        .map_err(|_| (StatusCode::NOT_FOUND, "插件未安装".to_string()))?;
+    let assets_dir = find_plugin_assets_dir(plugins_base, plugin_id)
+        .map_err(|e| (StatusCode::NOT_FOUND, e))?;
+    let target = assets_dir.join(&asset_rel);
+    let canonical_assets = std::fs::canonicalize(&assets_dir)
+        .map_err(|_| (StatusCode::NOT_FOUND, "插件 assets 目录不存在".to_string()))?;
     let canonical_target = std::fs::canonicalize(&target)
         .map_err(|_| (StatusCode::NOT_FOUND, format!("资产不存在: {asset_rel}")))?;
-    if !canonical_target.starts_with(&canonical_base) {
+    if !canonical_target.starts_with(&canonical_assets) {
         return Err((StatusCode::FORBIDDEN, "资产路径越界".to_string()));
     }
 
@@ -270,6 +275,45 @@ fn error_response(status: StatusCode, msg: impl Into<String>) -> Response<Vec<u8
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
         .body(msg.into().into_bytes())
         .unwrap()
+}
+
+/// 按 manifest.id 解析插件的 assets 目录。
+///
+/// 安装目录名通常与插件 id 一致，但存在不一致的历史包（如目录 auth-plugin /
+/// 插件 id auth）——前端只能感知插件 id，因此伺服时以 manifest.id 为准解析。
+pub fn find_plugin_assets_dir(
+    plugins_base: &Path,
+    plugin_id: &str,
+) -> Result<PathBuf, String> {
+    // 1) 常规布局：目录名即插件 id；目录内有 manifest 时须 id 匹配，
+    //    无 manifest 的目录视为兼容（遗留布局）
+    let direct = plugins_base.join(plugin_id);
+    if direct.join("assets").is_dir() {
+        let matches = match fs::read_to_string(direct.join("manifest.json")) {
+            Ok(content) => serde_json::from_str::<PluginManifest>(&content)
+                .map(|m| m.id == plugin_id)
+                .unwrap_or(false),
+            Err(_) => true,
+        };
+        if matches {
+            return Ok(direct.join("assets"));
+        }
+    }
+    // 2) 扫描回退：按 manifest.id 匹配目录
+    if let Ok(entries) = fs::read_dir(plugins_base) {
+        for entry in entries.flatten() {
+            let manifest_path = entry.path().join("manifest.json");
+            let Ok(content) = fs::read_to_string(&manifest_path) else { continue };
+            let Ok(manifest) = serde_json::from_str::<PluginManifest>(&content) else { continue };
+            if manifest.id == plugin_id {
+                let assets = entry.path().join("assets");
+                if assets.is_dir() {
+                    return Ok(assets);
+                }
+            }
+        }
+    }
+    Err(format!("插件未安装: {plugin_id}"))
 }
 
 /// 协议入口：`register_uri_scheme_protocol("wtplugin", ...)` 的处理器
@@ -398,6 +442,26 @@ mod tests {
         assert_eq!(err.0, StatusCode::NOT_FOUND);
         make_plugin(base.path(), "demo");
         let err = serve_from(base.path(), "/demo/assets/nope.js").unwrap_err();
+        assert_eq!(err.0, StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn resolves_dir_name_mismatch_via_manifest_id() {
+        // 安装目录名与插件 id 不一致（auth-plugin ↔ auth）：
+        // 以 manifest.id 为权威解析，目录名路径不可达
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("auth-plugin");
+        fs::create_dir_all(dir.join("assets")).unwrap();
+        fs::write(
+            dir.join("manifest.json"),
+            r#"{"id":"auth","name":"双因素验证","description":"TOTP 双因素认证","version":"1.0.0","files":{},"assets":{"entry":"index.html"}}"#,
+        )
+        .unwrap();
+        fs::write(dir.join("assets").join("index.html"), "<html></html>").unwrap();
+
+        let r = serve_from(base.path(), "/auth/assets/index.html").unwrap();
+        assert_eq!(r.mime, "text/html; charset=utf-8");
+        let err = serve_from(base.path(), "/auth-plugin/assets/index.html").unwrap_err();
         assert_eq!(err.0, StatusCode::NOT_FOUND);
     }
 

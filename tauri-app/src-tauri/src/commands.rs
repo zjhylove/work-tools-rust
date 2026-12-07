@@ -428,8 +428,14 @@ pub async fn plugin_asset_exists(plugin_id: String, asset_path: String) -> Resul
         return Err("资源路径不允许包含 ..".into());
     }
     let dir = crate::paths::plugins_dir().map_err(|e| format!("获取插件目录失败: {}", e))?;
-    let target = dir.join(&plugin_id).join(&asset_path);
-    Ok(tfs::metadata(&target)
+    // 按 manifest.id 解析安装目录（目录名可与插件 id 不一致）；
+    // 解析不到说明插件未安装 → false（而非错误）
+    let assets_dir = match crate::plugin_assets::find_plugin_assets_dir(&dir, &plugin_id) {
+        Ok(d) => d,
+        Err(_) => return Ok(false),
+    };
+    let rel = asset_path.strip_prefix("assets/").unwrap_or(&asset_path);
+    Ok(tfs::metadata(assets_dir.join(rel))
         .await
         .map(|m| m.is_file())
         .unwrap_or(false))
