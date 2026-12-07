@@ -229,6 +229,8 @@ impl Plugin for AuthPlugin {
     }
 }
 
+worktools_plugin_api::export_plugin_api_version!();
+
 #[no_mangle]
 pub extern "C" fn plugin_create() -> *mut Box<dyn Plugin> {
     let plugin: Box<Box<dyn Plugin>> = Box::new(Box::new(AuthPlugin));

@@ -32,9 +32,10 @@ use parking_lot::RwLock;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use tokio::sync::RwLock as AsyncRwLock;
-use worktools_plugin_api::{Plugin, PluginCreateFn};
+use worktools_plugin_api::{Plugin, PluginCreateFn, PLUGIN_API_VERSION};
 use worktools_shared_types::PluginInfo;
 
 use crate::plugin_package::PluginManifest;
@@ -52,10 +53,28 @@ struct PluginInstance {
     _library_path: PathBuf,
 }
 
-/// 插件条目：(PluginInfo, Arc<RwLock<PluginInstance>>)
+/// 插件运行时：同步可变实例 + 在飞调用计数。
+/// in_flight 独立于内层 RwLock，异步侧无需加实例锁即可读写计数。
+struct PluginRuntime {
+    instance: RwLock<PluginInstance>,
+    /// 正在执行的 handle_call 数量；卸载前必须等待其归零，
+    /// 否则 FreeLibrary 时可能仍有代码在该 DLL 上执行（Windows 直接崩溃）
+    in_flight: AtomicUsize,
+}
+
+/// 插件条目：(PluginInfo, Arc<PluginRuntime>)
 /// - `PluginInfo` 不可变，存储在外层 — 查询插件列表只需外层读锁，无需触及内层锁
-/// - `PluginInstance` 可变（handle_call/destroy 需要 &mut self），受内层 RwLock 保护
-type PluginEntry = (PluginInfo, Arc<RwLock<PluginInstance>>);
+/// - 可变实例（handle_call/destroy 需要 &mut self）受内层 RwLock 保护
+type PluginEntry = (PluginInfo, Arc<PluginRuntime>);
+
+/// RAII 守卫：spawn_blocking 任务结束（含 panic）时可靠递减在飞计数
+struct InFlightGuard(Arc<PluginRuntime>);
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.0.in_flight.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 /// 插件管理器
 ///
@@ -187,7 +206,7 @@ impl PluginManager {
     /// 2. 扫描插件目录下的每个子目录
     /// 3. 找到动态库文件并尝试加载
     /// 4. 加载失败的插件只记录警告，不影响其他插件
-    pub async fn init(&self) -> Result<()> {
+    pub async fn init(self: &Arc<Self>) -> Result<()> {
         tracing::info!("初始化插件管理器，插件目录: {:?}", self.plugin_dir);
 
         // 清空已加载的插件列表
@@ -201,9 +220,20 @@ impl PluginManager {
 
         let lib_paths = scan_result.context("扫描插件目录失败")?;
 
-        for lib_path in lib_paths {
-            if let Err(e) = self.load_plugin(&lib_path).await {
-                tracing::warn!("加载插件失败 {:?}: {}", lib_path, e);
+        // 并行加载：每个插件一个独立任务，慢插件不再拖慢整体启动；
+        // 单个失败只记录警告，不影响其他插件
+        let tasks: Vec<_> = lib_paths
+            .into_iter()
+            .map(|lib_path| {
+                let mgr = self.clone();
+                tokio::spawn(async move { mgr.load_plugin(&lib_path).await })
+            })
+            .collect();
+        for task in tasks {
+            match task.await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => tracing::warn!("加载插件失败: {}", e),
+                Err(e) => tracing::warn!("插件加载任务异常: {}", e),
             }
         }
 
@@ -228,53 +258,15 @@ impl PluginManager {
     async fn load_plugin(&self, lib_path: &Path) -> Result<()> {
         tracing::info!("加载插件: {:?}", lib_path);
 
-        // ── 阶段 1: 无锁加载（耗时操作） ──
-        // Library::new, 符号查找, 工厂函数, init 全部在锁外完成，
-        // 避免慢速插件初始化阻塞所有其他操作
-        let (info, instance) = unsafe {
-            // ── 步骤1: 加载动态库 ──
-            // `Library::new()` 调用操作系统的动态库加载函数
-            // 返回的 Library 对象会在 drop 时自动调用 dlclose/FreeLibrary
-            let library = Library::new(lib_path).context("加载动态库失败")?;
-
-            // ── 步骤2: 获取 plugin_create 函数指针 ──
-            // `library.get(b"plugin_create")` 在动态库中查找名为 "plugin_create" 的符号
-            // 泛型参数 `Symbol<PluginCreateFn>` 指定了函数签名为 `unsafe extern "C" fn() -> *mut Box<dyn Plugin>`
-            let create: Symbol<PluginCreateFn> = library
-                .get(b"plugin_create")
-                .context("未找到 plugin_create 导出函数")?;
-
-            // ── 步骤3: 调用工厂函数创建插件实例 ──
-            // 返回原始指针（*mut Box<dyn Plugin>）
-            let plugin_ptr = create();
-            if plugin_ptr.is_null() {
-                anyhow::bail!("plugin_create 返回空指针");
-            }
-
-            // ── 步骤4: 从原始指针重建 Box ──
-            // `Box::from_raw(plugin_ptr)` 将原始指针转换回 Box，
-            // 重新获得 Rust 的所有权和内存管理
-            let mut plugin = Box::from_raw(plugin_ptr);
-
-            // ── 步骤5: 初始化插件 ──
-            // 调用插件的 init() 方法
-            if let Err(e) = plugin.init() {
-                anyhow::bail!("插件初始化失败: {}", e);
-            }
-
-            // ── 步骤6: 构建插件信息 ──
-            let info = plugin.info();
-
-            tracing::info!("插件加载成功: {} (v{})", info.name, info.version);
-
-            let pi = PluginInstance {
-                instance: *plugin,
-                _library: library,
-                _library_path: lib_path.to_path_buf(),
-            };
-
-            (info, pi)
-        };
+        // ── 阶段 1: 无锁加载（耗时操作，移入 spawn_blocking） ──
+        // Library::new / 符号查找 / 工厂函数 / init 都可能阻塞，
+        // 放到阻塞线程池执行，避免占住 tokio 执行器线程
+        let lib_path_owned = lib_path.to_path_buf();
+        let (info, instance) = tokio::task::spawn_blocking(move || unsafe {
+            Self::load_plugin_blocking(&lib_path_owned)
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("插件加载任务失败: {}", e))??;
 
         // ── 阶段 2: 短暂写锁仅用于 HashMap::insert ──
         let plugin_id = info.id.clone();
@@ -287,9 +279,83 @@ impl PluginManager {
             // instance 在此处 drop，自动卸载动态库
             return Ok(());
         }
-        plugins.insert(plugin_id, (info, Arc::new(RwLock::new(instance))));
+        plugins.insert(
+            plugin_id,
+            (
+                info,
+                Arc::new(PluginRuntime {
+                    instance: RwLock::new(instance),
+                    in_flight: AtomicUsize::new(0),
+                }),
+            ),
+        );
 
         Ok(())
+    }
+
+    /// 同步加载动态库并初始化插件实例（设计为在 `spawn_blocking` 中调用）。
+    ///
+    /// # Safety
+    /// `Library::new` 加载任意动态库；符号查找与 FFI 调用的类型安全性
+    /// 由编译期的 `PluginCreateFn` 签名约定保证。
+    unsafe fn load_plugin_blocking(lib_path: &Path) -> Result<(PluginInfo, PluginInstance)> {
+        // `Library::new()` 调用操作系统的动态库加载函数，
+        // 返回的 Library 对象会在 drop 时自动调用 dlclose/FreeLibrary
+        let library = Library::new(lib_path).context("加载动态库失败")?;
+
+        // 可选 ABI 版本探测：旧版插件未导出该符号则跳过；
+        // 导出但与宿主不一致时给出明确错误，而非加载后随机崩溃
+        if let Ok(version_fn) = library.get::<unsafe extern "C" fn() -> u32>(b"plugin_api_version") {
+            let plugin_abi = version_fn();
+            if plugin_abi != PLUGIN_API_VERSION {
+                anyhow::bail!(
+                    "插件 ABI 版本不兼容（插件 v{}, 宿主 v{}）—— 请使用与当前应用匹配的插件包",
+                    plugin_abi,
+                    PLUGIN_API_VERSION
+                );
+            }
+        }
+        // 在动态库中查找 plugin_create 符号
+        let create: Symbol<PluginCreateFn> = library
+            .get(b"plugin_create")
+            .context("未找到 plugin_create 导出函数")?;
+
+        // 调用工厂函数创建插件实例（返回 *mut Box<dyn Plugin>）
+        let plugin_ptr = create();
+        if plugin_ptr.is_null() {
+            anyhow::bail!("plugin_create 返回空指针");
+        }
+
+        // 从原始指针重建 Box，重新获得所有权语义
+        let mut plugin = Box::from_raw(plugin_ptr);
+
+        // 初始化插件
+        if let Err(e) = plugin.init() {
+            anyhow::bail!("插件初始化失败: {}", e);
+        }
+
+        let mut info = plugin.info();
+
+        // manifest.json 是版本号的权威来源（插件商店/注册表均以它为准），
+        // 覆盖插件代码内硬编码的 version()，消除三处版本漂移
+        if let Ok(content) = std::fs::read_to_string(lib_path.with_file_name("manifest.json")) {
+            if let Ok(manifest) =
+                serde_json::from_str::<crate::plugin_package::PluginManifest>(&content)
+            {
+                if !manifest.version.trim().is_empty() {
+                    info.version = manifest.version;
+                }
+            }
+        }
+
+        tracing::info!("插件加载成功: {} (v{})", info.name, info.version);
+
+        let instance = PluginInstance {
+            instance: *plugin,
+            _library: library,
+            _library_path: lib_path.to_path_buf(),
+        };
+        Ok((info, instance))
     }
 
     // ── 增量加载 ──
@@ -331,7 +397,7 @@ impl PluginManager {
             let plugins = self.plugins.read().await;
             let already_loaded = plugins
                 .values()
-                .any(|(_, inst)| inst.read()._library_path == lib_path);
+                .any(|(_, rt)| rt.instance.read()._library_path == lib_path);
             if already_loaded {
                 tracing::info!(dir = %dir_name, "插件已加载，跳过重复加载");
                 return Ok(dir_name.to_string());
@@ -369,7 +435,7 @@ impl PluginManager {
     }
     /// 获取插件视图 HTML
     pub async fn get_plugin_view(&self, plugin_id: &str) -> Result<String> {
-        let (_, inst_arc) = self
+        let (_, rt) = self
             .plugins
             .read()
             .await
@@ -377,7 +443,7 @@ impl PluginManager {
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("插件不存在: {}", plugin_id))?;
 
-        let inst = inst_arc.read();
+        let inst = rt.instance.read();
         Ok(inst.instance.get_view())
     }
 
@@ -388,20 +454,42 @@ impl PluginManager {
     /// 调用插件的 destroy() 方法进行清理，然后从 HashMap 中移除。
     /// PluginInstance 被 drop 时，_library 也被 drop，触发动态库卸载。
     pub async fn unload_plugin(&self, plugin_id: &str) -> Result<()> {
-        // 先从 HashMap 移除（短暂写锁），再在无锁状态下调用 destroy()
-        let inst_arc = {
+        // 先从 HashMap 移除（写锁）——此后新调用无法再找到该插件，
+        // 在飞计数只减不增
+        let removed = {
             let mut plugins = self.plugins.write().await;
-            plugins.remove(plugin_id).map(|(_, inst)| inst)
+            plugins.remove(plugin_id)
         };
 
-        if let Some(arc) = inst_arc {
-            tracing::info!("卸载插件: {}", plugin_id);
-            let mut inst = arc.write();
-            if let Err(e) = inst.instance.destroy() {
-                tracing::warn!("插件 {} destroy 失败: {}", plugin_id, e);
+        let Some((info, rt)) = removed else {
+            tracing::warn!("卸载插件 {}：插件未加载", plugin_id);
+            return Ok(());
+        };
+
+        tracing::info!("卸载插件: {}", plugin_id);
+
+        // 异步等待在飞调用结束：Arc 仍被本函数持有，DLL 保持加载，
+        // 绝不在仍有代码执行时 FreeLibrary（Windows 上会直接崩溃）。
+        // 上限 35s（调用超时 30s，超时后底层任务仍可能短暂运行）。
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(35);
+        while rt.in_flight.load(Ordering::SeqCst) > 0 {
+            if tokio::time::Instant::now() >= deadline {
+                // 放回表中并拒绝卸载
+                self.plugins
+                    .write()
+                    .await
+                    .insert(plugin_id.to_string(), (info, rt));
+                anyhow::bail!("插件 {} 卸载中止：仍有调用在执行（等待超过 35s）", plugin_id);
             }
-            // inst 和 arc 在此处 drop，自动卸载动态库
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
+
+        // 此时无在飞调用，短暂同步写锁只做 destroy
+        let mut inst = rt.instance.write();
+        if let Err(e) = inst.instance.destroy() {
+            tracing::warn!("插件 {} destroy 失败: {}", plugin_id, e);
+        }
+        // inst 与 rt 在此处 drop，自动卸载动态库
         Ok(())
     }
 
@@ -420,14 +508,17 @@ impl PluginManager {
         method: &str,
         params: Value,
     ) -> Result<Value> {
-        // 读锁查找 + clone Arc（立即释放读锁）
-        let (_, inst_arc) = self
-            .plugins
-            .read()
-            .await
-            .get(plugin_id)
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("插件不存在: {}", plugin_id))?;
+        // 读锁查找 + clone Arc（立即释放读锁）。
+        // in_flight 自增必须在读锁内完成：与卸载的"写锁移除"互斥，
+        // 保证实例移除后计数只减不增，卸载等待才可靠。
+        let rt = {
+            let plugins = self.plugins.read().await;
+            let (_, rt) = plugins
+                .get(plugin_id)
+                .ok_or_else(|| anyhow::anyhow!("插件不存在: {}", plugin_id))?;
+            rt.in_flight.fetch_add(1, Ordering::SeqCst);
+            rt.clone()
+        };
 
         // spawn_blocking 要求 'static，所以克隆参数
         let method_owned = method.to_owned();
@@ -435,12 +526,15 @@ impl PluginManager {
         let plugin_id_owned = plugin_id.to_owned();
         let timeout_pid = plugin_id.to_owned();
         let timeout_method = method.to_owned();
+        let rt_for_task = rt.clone();
         // 使用 spawn_blocking 执行插件调用，避免阻塞 async runtime
         // 超时 30 秒
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(30),
             tokio::task::spawn_blocking(move || {
-                let mut inst = inst_arc.write();
+                // 守卫在任务结束（含 panic）时递减在飞计数
+                let _guard = InFlightGuard(rt_for_task.clone());
+                let mut inst = rt_for_task.instance.write();
                 inst.instance
                     .handle_call(&method_owned, params_owned)
                     .inspect_err(|e| {

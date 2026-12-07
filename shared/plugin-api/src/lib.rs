@@ -17,6 +17,7 @@ use serde_json::Value;
 use worktools_shared_types::PluginInfo;
 
 pub mod crypto;
+pub mod runtime;
 pub mod storage;
 pub mod utils;
 
@@ -117,6 +118,22 @@ pub trait Plugin: Send + Sync {
     fn get_assets_path(&self) -> &str {
         "assets"
     }
+}
+
+/// 插件 ABI 版本 —— 宿主与插件由同一 crate 编译时应始终一致；
+/// 未来任何 FFI 边界破坏性变更递增此值，宿主加载时校验。
+pub const PLUGIN_API_VERSION: u32 = 1;
+
+/// 在插件 crate 根部调用，导出 `plugin_api_version` 符号供宿主探测：
+/// `worktools_plugin_api::export_plugin_api_version!();`
+#[macro_export]
+macro_rules! export_plugin_api_version {
+    () => {
+        #[no_mangle]
+        pub extern "C" fn plugin_api_version() -> u32 {
+            $crate::PLUGIN_API_VERSION
+        }
+    };
 }
 
 /// 插件工厂函数类型定义
