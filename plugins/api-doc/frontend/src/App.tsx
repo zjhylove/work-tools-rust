@@ -88,6 +88,32 @@ function App() {
     }
   }
 
+  // 拖放导入：宿主把 OS 拖放的文件绝对路径经 wt-file-drop 转发进来
+  // （iframe 沙箱拿不到 drop 事件的绝对路径，必须由宿主中转）
+  const [dragOver, setDragOver] = useState(false)
+  useEffect(() => {
+    const onMsg = (e: MessageEvent) => {
+      const d = e.data as { source?: string; type?: string; kind?: string; paths?: string[] } | null
+      if (!d || d.source !== 'wt-host' || d.type !== 'file-drop' || !Array.isArray(d.paths)) return
+      const jar = d.paths.find(p => p.toLowerCase().endsWith('.jar'))
+      if (d.kind === 'drop') {
+        setDragOver(false)
+        if (!jar) {
+          showToast('error', '请拖入 .jar 文件')
+          return
+        }
+        setConfig(prev => ({ ...prev, source_jar_path: jar }))
+        showToast('success', `已选择 JAR：${jar.split(/[/\\]/).pop()}`)
+      } else if (d.kind === 'leave') {
+        setDragOver(false)
+      } else {
+        setDragOver(Boolean(jar))
+      }
+    }
+    window.addEventListener('message', onMsg)
+    return () => window.removeEventListener('message', onMsg)
+  }, [])
+
   const handleOpenOutputDir = async () => {
     const path = await window.pluginAPI.open_folder_dialog('选择输出目录')
     if (path) setOutputDir(path)
@@ -236,6 +262,7 @@ function App() {
           config={config}
           setConfig={setConfig}
           loading={loading}
+          dragOver={dragOver}
           onScan={handleScan}
           onOpenJar={handleOpenJar}
         />

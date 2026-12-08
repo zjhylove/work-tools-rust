@@ -348,9 +348,15 @@ async function testK8s(f) {
   r = await pcall(f, "k8s-forward", "list_forward_rules", {});
   const rules = (get(r, "r") || []).filter?.((x) => x.name === "e2e-rule") || [];
   report("list_forward_rules 含新规则", r.ok && rules.length > 0, JSON.stringify(r.r).slice(0, 60));
-  let removed = { ok: false, e: "skip" };
-  for (const shape of [{ rule_id: rules[0]?.id }, { id: rules[0]?.id }]) if (rules[0]?.id) { removed = await pcall(f, "k8s-forward", "remove_forward_rule", shape); if (removed.ok) break; }
-  report("remove_forward_rule 清理", removed.ok, removed.e || "");
+  let removed = { ok: rules.length === 0, e: "no rule to remove" };
+  for (const r0 of rules) {
+    for (const shape of [{ rule_id: r0.id }, { id: r0.id }]) {
+      removed = await pcall(f, "k8s-forward", "remove_forward_rule", shape);
+      if (removed.ok) break;
+    }
+    if (!removed.ok) break;
+  }
+  report("remove_forward_rule 清理", removed.ok && rules.length > 0, removed.e || "");
   if (c) await pcall(f, "k8s-forward", "ssh_remove_connection", { id: c.connection_id });
 }
 async function testRedis(f, serverUp) {

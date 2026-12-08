@@ -114,6 +114,26 @@ export default function App() {
     return () => { p.then((fn) => fn()); };
   }, [loadPlugins]);
 
+  // OS 拖放文件 → 转发真实路径给当前可见的插件 iframe。
+  // Tauri 拖放事件携带绝对路径（浏览器 drop 事件拿不到），宿主是唯一中转。
+  useEffect(() => {
+    if (!isTauri()) return;
+
+    const p = listen<string[]>("wt-file-drop", (e) => {
+      const paths = e.payload;
+      document.querySelectorAll("iframe").forEach((fr) => {
+        // 只转发给可见 pane（隐藏的插件不响应拖放）
+        if (!fr.offsetParent) return;
+        fr.contentWindow?.postMessage(
+          { source: "wt-host", type: "file-drop", paths },
+          "*"
+        );
+      });
+    });
+
+    return () => { p.then((fn) => fn()); };
+  }, []);
+
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.querySelectorAll("iframe").forEach((iframe) => {

@@ -10,6 +10,7 @@ const PLUGIN_ID = "k8s-forward";
 export default function TabSshForward() {
   const [connections, setConnections] = useState<SshStatus[]>([]);
   const [rules, setRules] = useState<ForwardRule[]>([]);
+  const [activeIds, setActiveIds] = useState<Set<string>>(new Set());
   const [selectedConnId, setSelectedConnId] = useState<string>("");
   const [editingRule, setEditingRule] = useState<ForwardRule | null>(null);
   const [isNewRule, setIsNewRule] = useState(false);
@@ -36,11 +37,21 @@ export default function TabSshForward() {
   const loadConnections = async () => {
     const list = await call("ssh_list_connections") as SshStatus[];
     setConnections(list);
+    loadActive();
   };
 
   const loadRules = async () => {
     const r = await call("list_forward_rules") as ForwardRule[];
     setRules(r.filter(r => r.rule_type === "Manual"));
+    loadActive();
+  };
+
+  // 活跃转发 = 各 SSH 连接已成功建立的转发通道（"转发状态"列数据源）
+  const loadActive = async () => {
+    try {
+      const r = await call("list_active_forwards") as { rule_id: string }[];
+      setActiveIds(new Set((r || []).map(x => x.rule_id)));
+    } catch { /* 查询失败保持上次状态 */ }
   };
 
   useEffect(() => {
@@ -66,6 +77,7 @@ export default function TabSshForward() {
     const timer = setInterval(async () => {
       const list = await call("ssh_list_connections") as SshStatus[];
       setConnections(list);
+      loadActive();
     }, 5000);
     return () => clearInterval(timer);
   }, [connections, paneVisible]);
@@ -298,6 +310,7 @@ export default function TabSshForward() {
               <th>本地端口</th>
               <th>远程地址</th>
               <th>远程端口</th>
+              <th>转发状态</th>
               {!selectedConnId && <th>SSH连接</th>}
               <th>操作</th>
             </tr>
@@ -310,6 +323,10 @@ export default function TabSshForward() {
                 <td>{r.local_port}</td>
                 <td>{r.remote_host}</td>
                 <td>{r.remote_port}</td>
+                <td>
+                  <span className={`status-dot ${activeIds.has(r.id) ? "online" : "offline"}`} />
+                  {activeIds.has(r.id) ? "已转发" : "未转发"}
+                </td>
                 {!selectedConnId && <td>{getConnectionName(r.ssh_connection_id)}</td>}
                 <td>
                   <button className="btn btn-secondary btn-sm" onClick={() => { setEditingRule(r); setIsNewRule(false); }} style={{marginRight:4}}>编辑</button>
@@ -317,7 +334,7 @@ export default function TabSshForward() {
                 </td>
               </tr>
             ))}
-            {filteredRules.length === 0 && <tr><td colSpan={selectedConnId ? 6 : 7} style={{textAlign:"center",color:"var(--text-tertiary)",padding:20}}>暂无规则</td></tr>}
+            {filteredRules.length === 0 && <tr><td colSpan={selectedConnId ? 7 : 8} style={{textAlign:"center",color:"var(--text-tertiary)",padding:20}}>暂无规则</td></tr>}
           </tbody>
         </table>
       </div>

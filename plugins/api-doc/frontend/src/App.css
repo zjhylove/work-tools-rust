@@ -1068,3 +1068,19 @@ code {
   font-family: inherit;
   flex-shrink: 0;
 }
+
+/* ── JAR 拖放导入高亮 ── */
+.card--dragover {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring, rgba(59, 130, 246, 0.25));
+}
+
+.dragover-hint {
+  margin: 6px 0;
+  padding: 8px 12px;
+  border: 1px dashed var(--accent);
+  border-radius: var(--radius-md, 8px);
+  color: var(--accent);
+  font-size: var(--font-size-sm);
+  text-align: center;
+}

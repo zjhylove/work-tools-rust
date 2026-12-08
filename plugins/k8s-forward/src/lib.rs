@@ -860,6 +860,28 @@ impl K8sForwardPlugin {
 
     // ── 配置管理 ──
 
+    /// 列出所有 SSH 连接当前活跃的转发通道（"是否已转发"列的数据源）
+    fn handle_list_active_forwards(&self) -> Result<Value> {
+        let connections = self.ssh_connections.lock();
+        let out: Vec<Value> = connections
+            .iter()
+            .flat_map(|(conn_id, ssh)| {
+                ssh.list_forwards().into_iter().map(move |rule| {
+                    serde_json::json!({
+                        "rule_id": rule.id,
+                        "connection_id": conn_id,
+                        "name": rule.name,
+                        "local_host": rule.local_host,
+                        "local_port": rule.local_port,
+                        "remote_host": rule.remote_host,
+                        "remote_port": rule.remote_port,
+                    })
+                })
+            })
+            .collect();
+        Ok(serde_json::to_value(out)?)
+    }
+
     fn handle_get_config(&self) -> Result<Value> {
         let mut data = self.load_data()?;
         // 解密 SSH 连接凭据后返回
@@ -950,6 +972,7 @@ impl Plugin for K8sForwardPlugin {
             "ssh_remove_connection" => dispatch!(self.handle_ssh_remove_connection(&params)),
             "ssh_list_connections" => dispatch!(self.handle_ssh_list_connections()),
             "list_forward_rules" => dispatch!(self.handle_list_forward_rules()),
+            "list_active_forwards" => dispatch!(self.handle_list_active_forwards()),
             "add_forward_rule" => dispatch!(self.handle_add_forward_rule(&params)),
             "update_forward_rule" => dispatch!(self.handle_update_forward_rule(&params)),
             "remove_forward_rule" => dispatch!(self.handle_remove_forward_rule(&params)),

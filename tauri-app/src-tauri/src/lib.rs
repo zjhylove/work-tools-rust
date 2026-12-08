@@ -82,6 +82,7 @@ pub fn run() {
         .setup(|app| {
             let manager = plugin_manager.clone();
             let handle = app.handle().clone();
+            let handle_for_drop = handle.clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = manager.init().await {
                     tracing::error!("插件管理器初始化失败: {}", e);
@@ -106,6 +107,24 @@ pub fn run() {
 
             // 初始化系统托盘（失败不影响应用正常启动）
             tray::start_tray(app);
+
+            // 拖放文件：把 OS 真实路径广播给宿主页面。插件 iframe 处于浏览器
+            // 沙箱中拿不到拖放文件的绝对路径，由宿主中转（App.tsx 监听
+            // wt-file-drop 后转发给当前可见插件 iframe）；api-doc 据此实现 JAR 拖放导入
+            if let Some(w) = app.get_webview_window("main") {
+                let handle_for_drop = app.handle().clone();
+                w.on_window_event(move |event| {
+                    if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                        let payload: Vec<String> = paths
+                            .iter()
+                            .map(|p| p.to_string_lossy().to_string())
+                            .collect();
+                        if let Err(e) = tauri::Emitter::emit(&handle_for_drop, "wt-file-drop", payload) {
+                            tracing::warn!("拖放事件广播失败: {}", e);
+                        }
+                    }
+                });
+            }
 
             tracing::info!("Work Tools 应用启动成功");
             Ok(())
@@ -136,9 +155,6 @@ pub fn run() {
         // `include!` 在编译时将指定文件的内容内联到此处
         // `concat!` 在编译时拼接字符串
         // `env!("OUT_DIR")` 获取编译输出目录
-        .run(include!(concat!(
-            env!("OUT_DIR"),
-            "/tauri-build-context.rs"
-        )))
+        .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
