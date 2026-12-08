@@ -33,6 +33,12 @@ cd tauri-app && npx tsc --noEmit            # TypeScript 类型检查
 node scripts/e2e-test.mjs                   # 完整流程（构建 → 部署 → 断言 → 恢复现场）
 node scripts/e2e-test.mjs --no-build        # 跳过构建（需已构建过一次）
 
+# 插件功能测试（12 插件逐个真实链路：桥接 + DLL 后端 + 外部服务，约 3 分钟）
+node scripts/plugin-functest.mjs            # 完整流程（构建 → 测试 → 清理）
+node scripts/plugin-functest.mjs --no-build # 跳过构建（需已构建过一次）
+# 依赖：便携 MariaDB（db-doc 真实链路）、Redis（redis-client，缺失走错误路径）、
+# hrms 测试 JAR（api-doc）；均缺失时对应插件自动降级/跳过，不计失败
+
 # 构建
 cd tauri-app && npm run tauri build         # 生产构建 (Tauri 主应用)
 bash scripts/build-plugins.sh               # 一键编译+打包所有插件
