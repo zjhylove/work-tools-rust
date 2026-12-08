@@ -118,6 +118,11 @@ work-tools-rust/
 | fmt::layer (non_blocking_file) | `~/.worktools/logs/` 按天滚动 | 持久化，无颜色，带 target |
 | LogRingLayer | `LOG_RING` (Mutex<VecDeque>, 1000条) | 前端查询 |
 
+- **插件日志转发**（插件 API v2）：宿主加载插件时经 `Plugin::host_attached` 注入 FFI 回调，
+  插件 dylib 内安装转发 subscriber，插件里的 `tracing::info!/warn!/error!` 以 `plugin::<target>`
+  重放为宿主事件，进入上述三层管线（前端日志查看器同样可见）
+- 插件 ABI 版本 `PLUGIN_API_VERSION = 2`，旧版插件包（v1）加载时被明确拒绝，需重新打包安装
+
 - Tauri command `get_logs` 从 LOG_RING 读取，支持按 level/plugin/since 过滤，返回最近 100 条
 - `get_logs` 通过 `iter().rev().filter().take(100)` 避免克隆全部
 - `clear_logs` 清空环形缓冲

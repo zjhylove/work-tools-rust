@@ -25,10 +25,36 @@ use chrono::Utc;
 use parking_lot::Mutex;
 use serde::Serialize;
 use std::collections::VecDeque;
+use std::os::raw::c_char;
 use tracing::Subscriber;
 use tracing_subscriber::layer::{Context, Layer};
 use tracing_subscriber::prelude::*;
 use tracing_subscriber::registry::LookupSpan;
+use worktools_plugin_api::logging::{HostLogSink, LOG_DEBUG, LOG_ERROR, LOG_INFO, LOG_TRACE, LOG_WARN};
+
+/// 插件日志转发 FFI 入口：在插件线程上被调用，把插件事件重放为宿主 tracing 事件。
+///
+/// target 加 `plugin::` 前缀以区分来源；重放后自动进入宿主三层管线
+/// （stdout / 日志文件 / 环形缓冲），前端日志查看器因此也能看到插件日志。
+extern "C" fn plugin_log_forward(level: u8, target: *const c_char, msg: *const c_char) {
+    let lvl = match level {
+        LOG_ERROR => tracing::Level::ERROR,
+        LOG_WARN => tracing::Level::WARN,
+        LOG_INFO => tracing::Level::INFO,
+        LOG_DEBUG => tracing::Level::DEBUG,
+        LOG_TRACE => tracing::Level::TRACE,
+        _ => return,
+    };
+    let plugin_target = unsafe { std::ffi::CStr::from_ptr(target) }.to_string_lossy();
+    let msg = unsafe { std::ffi::CStr::from_ptr(msg) }.to_string_lossy();
+    worktools_plugin_api::logging::replay_event(lvl, &format!("plugin::{plugin_target}"), &msg);
+}
+
+/// 宿主侧日志转发 sink：插件加载后经 `Plugin::host_attached` 注入插件。
+pub fn plugin_log_sink() -> HostLogSink {
+    HostLogSink { log: plugin_log_forward }
+}
+
 
 /// 单条日志条目，可序列化为 JSON 返回给前端
 #[derive(Debug, Clone, Serialize)]

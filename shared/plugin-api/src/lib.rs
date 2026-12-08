@@ -17,6 +17,7 @@ use serde_json::Value;
 use worktools_shared_types::PluginInfo;
 
 pub mod crypto;
+pub mod logging;
 pub mod runtime;
 pub mod storage;
 pub mod utils;
@@ -118,11 +119,21 @@ pub trait Plugin: Send + Sync {
     fn get_assets_path(&self) -> &str {
         "assets"
     }
+
+    /// 宿主加载插件后注入日志转发回调（v2 新增，默认实现自动安装）。
+    ///
+    /// 安装后插件内的 `tracing::info!/warn!/error!` 即进入宿主日志管线
+    /// （stdout / 日志文件 / 前端环形缓冲），target 自动加 `plugin::` 前缀。
+    /// 插件无需覆盖：默认实现已通过 [`logging::install_log_sink`] 安装转发
+    /// subscriber（安装在本插件 dylib 的本地 dispatcher 上）。
+    fn host_attached(&mut self, sink: logging::HostLogSink) {
+        logging::install_log_sink(sink);
+    }
 }
 
 /// 插件 ABI 版本 —— 宿主与插件由同一 crate 编译时应始终一致；
 /// 未来任何 FFI 边界破坏性变更递增此值，宿主加载时校验。
-pub const PLUGIN_API_VERSION: u32 = 1;
+pub const PLUGIN_API_VERSION: u32 = 2;
 
 /// 在插件 crate 根部调用，导出 `plugin_api_version` 符号供宿主探测：
 /// `worktools_plugin_api::export_plugin_api_version!();`

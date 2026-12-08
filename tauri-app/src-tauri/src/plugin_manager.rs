@@ -329,6 +329,10 @@ impl PluginManager {
         // 从原始指针重建 Box，重新获得所有权语义
         let mut plugin = Box::from_raw(plugin_ptr);
 
+        // v2：注入宿主日志转发回调 —— 必须在 init() 之前，
+        // 使插件初始化及后续的 tracing 日志进入宿主日志管线
+        plugin.host_attached(crate::logger::plugin_log_sink());
+
         // 初始化插件
         if let Err(e) = plugin.init() {
             anyhow::bail!("插件初始化失败: {}", e);
