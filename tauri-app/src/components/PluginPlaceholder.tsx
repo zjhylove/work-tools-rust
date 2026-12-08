@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
 interface PluginPlaceholderProps {
@@ -24,7 +24,7 @@ function pluginBaseUrl(): string {
  * Tauri IPC，通过 postMessage（wt-plugin → 宿主 invoke → wt-host 回包，
  * reqId 匹配）完成全部宿主调用。这是插件唯一的宿主通道。
  */
-function usePluginApiBridge() {
+function usePluginApiBridge(frameRef: RefObject<HTMLIFrameElement | null>) {
   useEffect(() => {
     const handler = async (event: MessageEvent) => {
       const d = event.data as {
@@ -34,6 +34,11 @@ function usePluginApiBridge() {
         args?: Record<string, unknown>;
       } | null;
       if (!d || d.source !== "wt-plugin" || typeof d.reqId !== "number" || !d.action) return;
+
+      // 只服务本 pane 的 iframe。宿主为每个缓存的插件 pane 各挂一个全局
+      // message 监听，若不校验来源，一条请求会被所有 pane 的桥重复执行
+      // （表现为导出时叠出 N 层目录选择框、文件被重复写 N 次）。
+      if (event.source !== frameRef.current?.contentWindow) return;
 
       const reply = (ok: boolean, data?: unknown, error?: string) =>
         (event.source as Window | null)?.postMessage(
@@ -93,7 +98,8 @@ export default function PluginPlaceholder({
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false); // 探测通过，允许加载 iframe
   const [frameLoaded, setFrameLoaded] = useState(false); // iframe onLoad 完成
-  usePluginApiBridge();
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  usePluginApiBridge(frameRef);
 
   // 初始主题通过 URL 参数进入插件文档（协议伺服，无内联脚本）；
   // 运行时切换走宿主 postMessage 广播（引导脚本已监听）。
@@ -217,6 +223,7 @@ export default function PluginPlaceholder({
       {ready && (
         <iframe
           key={`plugin-iframe-${pluginId}`}
+          ref={frameRef}
           src={src}
           // sandbox：允许脚本（插件本体），不给 allow-same-origin ——
           // 插件文档为不透明源，无法触及宿主 DOM/localStorage/Tauri IPC
