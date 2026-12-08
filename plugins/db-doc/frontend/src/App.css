@@ -671,13 +671,13 @@ button:disabled {
 }
 
 .db-type-badge--mysql {
-  background: #e6f0ff;
-  color: #2c5aa0;
+  background: var(--accent-light);
+  color: var(--accent-hover);
 }
 
 .db-type-badge--postgresql {
-  background: #e6f5ff;
-  color: #336791;
+  background: var(--accent-light);
+  color: var(--accent);
 }
 
 .connection-card-meta {

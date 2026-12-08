@@ -196,6 +196,17 @@ function App() {
     tables: "",
   });
   const [showDeleteConfirm, setShowDeleteConfirm] = useState<string | null>(null);
+
+  // Escape 关闭弹窗（新建/编辑 > 删除确认）
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (showModal) setShowModal(false);
+      else if (showDeleteConfirm) setShowDeleteConfirm(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showModal, showDeleteConfirm]);
   const [templates, setTemplates] = useState<RouteRule[]>([]);
 
   const loadRules = useCallback(async () => {

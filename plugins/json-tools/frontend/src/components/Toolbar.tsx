@@ -9,15 +9,17 @@ export default function Toolbar({ isValid, onAction }: ToolbarProps) {
     { id: 'format', label: '格式化', icon: '✨', requiresValidJson: true },
   ];
 
-  // 次要操作 - 压缩、转义、去转义
+  // 次要操作 - 压缩、转义为字符串、还原字符串
   const secondaryTools = [
     { id: 'minify', label: '压缩', icon: '📦', requiresValidJson: true },
-    { id: 'escape', label: '转义', icon: '🔒', requiresValidJson: false },
-    { id: 'unescape', label: '去转义', icon: '🔑', requiresValidJson: false },
+    { id: 'escape', label: '转义为字符串', icon: '🔒', requiresValidJson: false },
+    { id: 'unescape', label: '还原字符串', icon: '🔑', requiresValidJson: false },
   ];
 
-  // 辅助操作 - 全展开、全折叠、删除选中
+  // 辅助操作 - 示例、清空、全展开、全折叠、删除选中
   const tertiaryActions = [
+    { id: 'sample', label: '示例', icon: '🧪' },
+    { id: 'clear', label: '清空', icon: '🧹' },
     { id: 'expandAll', label: '全展开', icon: '📂' },
     { id: 'collapseAll', label: '全折叠', icon: '📁' },
     { id: 'deleteSelected', label: '删除选中', icon: '🗑️' },

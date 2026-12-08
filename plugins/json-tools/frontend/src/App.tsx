@@ -96,6 +96,23 @@ function App() {
             setSelectedPath(null);
           }
           return;
+        case 'clear':
+          setJsonText('');
+          setParsedData({});
+          setSelectedPath(null);
+          setIsFormatted(false);
+          (window as any).WorkTools.toast.success('已清空');
+          return;
+        case 'sample':
+          setJsonText(JSON.stringify({
+            name: 'Work Tools',
+            version: '1.0.0',
+            plugins: ['json-tools', 'cron-tools'],
+            nested: { enabled: true, tags: ['json', '示例'] },
+          }, null, 2));
+          setIsFormatted(true);
+          (window as any).WorkTools.toast.success('已载入示例 JSON');
+          return;
         default:
           return;
       }

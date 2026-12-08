@@ -36,6 +36,17 @@ function App() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState('');
   const [showDeleteConnConfirm, setShowDeleteConnConfirm] = useState(false);
+
+  // Escape 关闭确认弹窗
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (showDeleteConnConfirm) setShowDeleteConnConfirm(false);
+      else if (showDeleteConfirm) setShowDeleteConfirm(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showDeleteConfirm, showDeleteConnConfirm]);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [uploadFilePath, setUploadFilePath] = useState('');
   const [uploadTargetKey, setUploadTargetKey] = useState('');

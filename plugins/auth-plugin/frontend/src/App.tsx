@@ -64,6 +64,14 @@ function App() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
+  // Escape 关闭确认弹窗
+  useEffect(() => {
+    if (!showDeleteConfirm) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setShowDeleteConfirm(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showDeleteConfirm]);
+
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
@@ -650,8 +658,8 @@ function App() {
 
       {/* 删除确认对话框 */}
       {showDeleteConfirm && (
-        <div className="wt-modal-overlay">
-          <div className="wt-modal">
+        <div className="wt-modal-overlay" onClick={() => setShowDeleteConfirm(false)}>
+          <div className="wt-modal" onClick={(e) => e.stopPropagation()}>
             <h3>确认删除</h3>
             <p>确定要删除这个认证条目吗?</p>
             <div className="wt-modal-footer">

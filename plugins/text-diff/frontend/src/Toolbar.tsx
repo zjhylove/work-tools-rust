@@ -11,6 +11,7 @@ interface ToolbarProps {
   modifiedFileName: string;
   onOpenOriginal: () => void;
   onOpenModified: () => void;
+  onSwap: () => void;
   stats?: DiffStats;
 }
 
@@ -19,6 +20,7 @@ export function Toolbar({
   modifiedFileName,
   onOpenOriginal,
   onOpenModified,
+  onSwap,
   stats
 }: ToolbarProps) {
   return (
@@ -57,6 +59,16 @@ export function Toolbar({
           )}
         </div>
       )}
+
+      {/* 交换两侧 */}
+      <button
+        onClick={onSwap}
+        className="wt-btn wt-btn--ghost wt-btn--sm"
+        title="交换原始与修改内容"
+        aria-label="交换原始与修改内容"
+      >
+        ⇄
+      </button>
 
       {/* 右侧文件选择 */}
       <button

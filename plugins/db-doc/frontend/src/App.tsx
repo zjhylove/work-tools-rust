@@ -75,6 +75,16 @@ function App() {
   const [exportFormats, setExportFormats] = useState<Set<'markdown' | 'html'>>(new Set(['markdown', 'html']))
   const [outputDir, setOutputDir] = useState('')
   const [exporting, setExporting] = useState(false)
+  // 删除连接二次确认（不可逆操作）
+  const [confirmDeleteConn, setConfirmDeleteConn] = useState<{ id: string; name: string } | null>(null)
+
+  // Escape 关闭确认弹窗
+  useEffect(() => {
+    if (!confirmDeleteConn) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setConfirmDeleteConn(null) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [confirmDeleteConn])
 
   const filteredConnections = useMemo(
     () => connections.filter(c => c.name.toLowerCase().includes(connectionSearch.toLowerCase())),
@@ -290,7 +300,10 @@ function App() {
           search={connectionSearch}
           onSearchChange={setConnectionSearch}
           onSelect={handleSelectConnection}
-          onDelete={handleDeleteConnection}
+          onDelete={(id) => {
+            const c = connections.find(x => x.id === id)
+            setConfirmDeleteConn({ id, name: c?.name || '' })
+          }}
           onTest={testConnection}
           testing={testingConnection}
           testResult={testResult}
@@ -451,12 +464,39 @@ function App() {
           </div>
         </div>
       )}
+      {/* 删除连接确认弹窗 — 不可逆操作必须确认 */}
+      {confirmDeleteConn && (
+        <div
+          className="wt-modal-overlay"
+          onClick={() => setConfirmDeleteConn(null)}
+          onKeyDown={(e) => { if (e.key === 'Escape') setConfirmDeleteConn(null) }}
+        >
+          <div className="wt-modal" role="dialog" onClick={(e) => e.stopPropagation()}>
+            <div className="wt-modal-header">
+              <h3>确认删除连接</h3>
+            </div>
+            <div className="wt-modal-body">
+              <p>确定要删除连接 "{confirmDeleteConn.name}" 吗？</p>
+              <p>此操作不可撤销。</p>
+            </div>
+            <div className="wt-modal-footer">
+              <button className="wt-btn wt-btn--secondary" onClick={() => setConfirmDeleteConn(null)}>取消</button>
+              <button
+                className="wt-btn wt-btn--danger"
+                onClick={() => {
+                  const id = confirmDeleteConn.id
+                  setConfirmDeleteConn(null)
+                  handleDeleteConnection(id)
+                }}
+              >删除</button>
+            </div>
+          </div>
+        </div>
+      )}
 
     </div>
   )
 }
-
-// StepHeader 组件
 function StepHeader({ step, onStepClick }: { step: number; onStepClick: (s: number) => void }) {
   const steps = [
     { num: 1, label: '连接管理' },

@@ -75,6 +75,14 @@ function App() {
     setModifiedText(content);
   }, []);
 
+  // 交换原始与修改内容（含文件名）
+  const handleSwap = useCallback(() => {
+    setOriginalText(modifiedText);
+    setModifiedText(originalText);
+    setOriginalFileName(modifiedFileName);
+    setModifiedFileName(originalFileName);
+  }, [originalText, modifiedText, originalFileName, modifiedFileName]);
+
   return (
     <div className="app">
       <Toolbar
@@ -82,6 +90,7 @@ function App() {
         modifiedFileName={modifiedFileName}
         onOpenOriginal={() => originalFileInputRef.current?.click()}
         onOpenModified={() => modifiedFileInputRef.current?.click()}
+        onSwap={handleSwap}
         stats={diffResult.stats}
       />
 

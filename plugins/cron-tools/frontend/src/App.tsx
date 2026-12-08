@@ -17,16 +17,32 @@ const FIELD_LABELS_BY_COUNT: Record<number, string[]> = {
   7: ['秒', '分钟', '小时', '日', '月', '周', '年'],
 };
 
+// 引导脚本注入的全局工具（toast 等）
+declare global {
+  interface Window {
+    WorkTools: { toast: { success(m: string): void; error(m: string): void; info(m: string): void; warning(m: string): void } };
+  }
+}
+
 function App() {
   const [expr, setExpr] = useState('*/5 * * * *');
   const [description, setDescription] = useState('');
   const [valid, setValid] = useState(true);
   const [execTimes, setExecTimes] = useState<string[]>([]);
   const [presets, setPresets] = useState<Preset[]>([]);
-  const [showBuilder, setShowBuilder] = useState(false);
+  const [viewTab, setViewTab] = useState<'parse' | 'build'>('parse');
   const [fields, setFields] = useState(['*/5', '*', '*', '*', '*']);
   const [detectedFormat, setDetectedFormat] = useState('');
   const parseTimer = useRef<ReturnType<typeof setTimeout>>();
+
+  const copyText = useCallback(async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      window.WorkTools?.toast?.success(`${label}已复制`);
+    } catch {
+      window.WorkTools?.toast?.error(`${label}复制失败`);
+    }
+  }, []);
 
   // Auto-parse after typing stops
   const autoParse = useCallback((expression: string) => {
@@ -114,6 +130,14 @@ function App() {
         </div>
       </div>
 
+      {/* 视图切换：解析 / 构建 */}
+      <div className="view-tabs">
+        <button className={`view-tab ${viewTab === 'parse' ? 'active' : ''}`} onClick={() => setViewTab('parse')}>解析结果</button>
+        <button className={`view-tab ${viewTab === 'build' ? 'active' : ''}`} onClick={() => setViewTab('build')}>可视化构建</button>
+      </div>
+
+      {viewTab === 'parse' && (
+      <>
       {/* Description Banner */}
       {description && (
         <div className={`desc-banner ${valid ? 'valid' : 'invalid'}`}>
@@ -121,6 +145,12 @@ function App() {
           <span className="desc-text">{description}</span>
           {valid && detectedFormat && (
             <span className="format-badge">{detectedFormat}</span>
+          )}
+          {valid && (
+            <span className="desc-actions">
+              <button className="copy-btn" title="复制表达式" onClick={() => copyText(expr.trim(), '表达式')}>复制表达式</button>
+              <button className="copy-btn" title="复制人类可读描述" onClick={() => copyText(description, '描述')}>复制描述</button>
+            </span>
           )}
         </div>
       )}
@@ -160,16 +190,12 @@ function App() {
         </div>
       )}
 
-      {/* Visual Builder */}
+      </>
+      )}
+
+      {viewTab === 'build' && (
       <div className="builder-section">
-        <button
-          className={`builder-toggle ${showBuilder ? 'open' : ''}`}
-          onClick={() => setShowBuilder(!showBuilder)}
-        >
-          可视化构建
-          <span className="toggle-arrow">▾</span>
-        </button>
-        <div className={`builder-panel ${showBuilder ? 'open' : ''}`}>
+        <div className="builder-panel open">
           <div className="field-grid">
             {fields.map((value, i) => {
               const labels = FIELD_LABELS_BY_COUNT[fields.length] || FIELD_LABELS_BY_COUNT[5];
@@ -210,6 +236,7 @@ function App() {
           </div>
         </div>
       </div>
+      )}
 
     </div>
   );
