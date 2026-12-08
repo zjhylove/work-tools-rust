@@ -12,7 +12,7 @@
 
 - **Dynamic Library Plugin Architecture** -- plugins compiled as cdylib, loaded via libloading in-process, zero IPC overhead
 - **Hot-loadable Plugin Packages** -- .wtplugin.zip format with manifest, dynamic library, and frontend assets; install without rebuilding the host
-- **13 Built-in Plugins** -- password manager, Redis client, database router, object storage, K8s port forwarding, and more
+- **12 Built-in Plugins** -- password manager, Redis client, database router, object storage, K8s port forwarding, and more
 - **Dual Theme System** -- light/dark themes driven by CSS design tokens, propagated to plugin iframes via postMessage
 - **Three-layer Logging** -- console output, daily-rotating file logs, and an in-memory ring buffer for frontend log viewer
 - **Cross-platform** -- macOS (Intel / Apple Silicon), Windows, and Linux builds via GitHub Actions CI/CD

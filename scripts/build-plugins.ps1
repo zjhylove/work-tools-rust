@@ -118,8 +118,9 @@ function Build-Plugin {
     $hash = (Get-FileHash -Algorithm SHA256 $libName).Hash.ToLower()
     "$hash  $libName" | Out-File -FilePath checksums.sha256 -Encoding ascii
 
-    # 打包 (使用 PowerShell 原生 Compress-Archive)
-    Compress-Archive -Path manifest.json, $libName, checksums.sha256, assets -DestinationPath $packageName -Force
+    # 打包 (使用 Windows 内置 bsdtar：Compress-Archive 会写出反斜杠路径条目，
+    # 破坏解压与插件安装器校验；注意输入不能是 .zip 文件，否则 tar 会展开其内容)
+    tar -a -c -f $packageName manifest.json $libName checksums.sha256 assets
 
     # 清理临时文件
     Remove-Item -Force $libName
