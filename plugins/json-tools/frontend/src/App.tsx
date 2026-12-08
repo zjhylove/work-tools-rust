@@ -13,6 +13,10 @@ function App() {
   const [selectedPath, setSelectedPath] = useState<JsonPath | null>(null);
   const [isExpanded, setIsExpanded] = useState<Record<string, boolean>>({ 'root': true });
   const [isFormatted, setIsFormatted] = useState<boolean>(false);
+  // 转义为字符串/还原字符串后的内容不是合法 JSON，属预期输出：
+  // 该模式下不显示红色校验错误（格式化/压缩按钮仍按 isValid 禁用），
+  // 手动编辑内容时自动退出该模式恢复正常校验
+  const [rawTextMode, setRawTextMode] = useState<boolean>(false);
 
   // 计算节点数量
   const nodeCount = useMemo(() => {
@@ -42,6 +46,13 @@ function App() {
   // 实时验证 JSON（300ms 防抖：避免每次键击触发双重 parse + 全树重渲染）
   useEffect(() => {
     const timer = setTimeout(() => {
+      // 空内容 = 中立状态：无错误横幅、无解析结果（否则清空后 JSON.parse('') 
+      // 会常驻显示"JSON 结束 unexpectedly"错误并遮挡编辑器）
+      if (!jsonText.trim()) {
+        setError(null);
+        setParsedData(null);
+        return;
+      }
       const validation = validateJson(jsonText);
       setError(validation);
 
@@ -76,10 +87,12 @@ function App() {
         case 'escape':
           result = escapeJson(jsonText);
           setIsFormatted(false);
+          setRawTextMode(true);
           break;
         case 'unescape':
           result = unescapeJson(jsonText);
           setIsFormatted(true);
+          setRawTextMode(true);
           break;
         case 'expandAll':
           setIsExpanded(expandAll(parsedData));
@@ -94,13 +107,16 @@ function App() {
             setParsedData(newData);
             setJsonText(newText);
             setSelectedPath(null);
+            setRawTextMode(false);
           }
           return;
         case 'clear':
           setJsonText('');
-          setParsedData({});
+          setParsedData(null);
+          setError(null);
           setSelectedPath(null);
           setIsFormatted(false);
+          setRawTextMode(false);
           (window as any).WorkTools.toast.success('已清空');
           return;
         case 'sample':
@@ -111,6 +127,7 @@ function App() {
             nested: { enabled: true, tags: ['json', '示例'] },
           }, null, 2));
           setIsFormatted(true);
+          setRawTextMode(false);
           (window as any).WorkTools.toast.success('已载入示例 JSON');
           return;
         default:
@@ -135,11 +152,15 @@ function App() {
         <div className="json-editor-panel-wrapper">
           <JsonEditor
             value={jsonText}
-            onChange={setJsonText}
+            onChange={(v) => {
+              // 手动编辑跳出转义/还原的原始文本模式，恢复正常校验
+              if (rawTextMode) setRawTextMode(false);
+              setJsonText(v);
+            }}
             error={error}
           />
-          {/* 错误提示 - 在编辑器下方 */}
-          {error && !error.valid && (
+          {/* 错误提示 - 在编辑器下方（转义/还原后的原始文本模式不显示） */}
+          {error && !error.valid && !rawTextMode && (
             <div className="json-error">
               <div className="error-message">
                 <div className="error-title">
