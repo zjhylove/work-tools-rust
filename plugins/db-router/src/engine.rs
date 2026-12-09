@@ -245,6 +245,15 @@ fn register_functions(engine: &mut Engine) {
         (hash & 0x7FFFFFFF) as i64 // 只保留低 31 位（正数）
     });
 
+    // MD5（小写 32 位 hex，对齐 Java DigestUtils.md5Hex）。
+    // 用于"先对编号做 md5 再走相同分表逻辑"的路由键（如 online_game_chance_detail）
+    engine.register_fn("md5", |s: &str| -> String {
+        use md5::{Digest, Md5};
+        let mut hasher = Md5::new();
+        hasher.update(s.as_bytes());
+        hasher.finalize().iter().map(|b| format!("{:02x}", b)).collect()
+    });
+
     // ── 一致性哈希 ──
     // 这是分布式系统中用于决定数据路由到哪个节点的经典算法
     // 使用虚拟节点解决数据倾斜问题

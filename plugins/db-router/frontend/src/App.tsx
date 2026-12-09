@@ -251,7 +251,12 @@ function App() {
 
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
-      filtered = filtered.filter((r) => r.name.toLowerCase().includes(q));
+      // 支持按规则名称或关联表名搜索
+      filtered = filtered.filter(
+        (r) =>
+          r.name.toLowerCase().includes(q) ||
+          (r.tables || []).some((t) => t.toLowerCase().includes(q))
+      );
     }
 
     return filtered;

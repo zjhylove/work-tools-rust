@@ -329,6 +329,41 @@ mod tests {
         assert_eq!(database, "94");
     }
 
+    #[test]
+    fn test_md5_matches_java_md5hex() {
+        // Java DigestUtils.md5Hex("abc") = 900150983cd24fb0d6963f7d28e17f72（小写 32 位）
+        let mut rule = make_rule("", 0);
+        rule.route_script = r#"let database = md5(code); let table_suffix = "";"#.to_string();
+        let (db, _) = crate::engine::execute_script("abc", &rule).unwrap();
+        assert_eq!(db, "900150983cd24fb0d6963f7d28e17f72");
+    }
+
+    #[test]
+    fn test_md5_then_bkdr_sharding_for_chance_detail() {
+        // online_game_chance_detail 分表场景：编号先 md5(小写hex) 再走与
+        // 记录组相同的 bkdr_hash % 100 分表逻辑
+        let mut rule = make_rule("", 0);
+        rule.route_script = r#"
+            let sharding = bkdr_hash(md5(code)) % 100;
+            let database = "hrms_game";
+            let table_suffix = "_" + sharding.to_string();
+        "#
+        .to_string();
+        let (db, suffix) = crate::engine::execute_script("1234567890", &rule).unwrap();
+        assert_eq!(db, "hrms_game");
+
+        // Rust 侧镜像计算：md5 hex → bkdr(UTF-16 码元, seed=131, i32 溢出截断) & 0x7FFFFFFF → % 100
+        use md5::Digest;
+        let digest = md5::Md5::digest(b"1234567890");
+        let hex: String = digest.iter().map(|b| format!("{:02x}", b)).collect();
+        let mut h: i32 = 0;
+        for c in hex.encode_utf16() {
+            h = h.wrapping_mul(131).wrapping_add(c as i32);
+        }
+        let expected = format!("_{}", (h & 0x7FFFFFFF) % 100);
+        assert_eq!(suffix, expected, "md5 后分表应与镜像计算一致");
+    }
+
     // ── 临时：与 Java/Hutool 参考实现逐值比对（验证后删除）──
 
     fn ref_fnv32(s: &str) -> i32 {
