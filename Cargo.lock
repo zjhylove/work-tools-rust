@@ -950,6 +950,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "crypto-tools"
+version = "1.0.0"
+dependencies = [
+ "anyhow",
+ "base64 0.21.7",
+ "hmac 0.12.1",
+ "md-5",
+ "percent-encoding",
+ "serde_json",
+ "sha1 0.10.7",
+ "sha2 0.10.9",
+ "tracing",
+ "worktools-plugin-api",
+]
+
+[[package]]
 name = "cssparser"
 version = "0.36.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

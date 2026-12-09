@@ -1,0 +1,184 @@
+/* 加密编码工具 —— 全部颜色使用宿主设计令牌 var(--xxx) */
+
+.crypto-tools {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  overflow: hidden;
+}
+
+/* ── 页头：标题 + 算法下拉（参考 jyshare 展示方式）── */
+.page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 20px 10px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+}
+
+.page-header h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.algo-select {
+  min-width: 180px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm, 4px);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: var(--font-size-sm, 13px);
+  cursor: pointer;
+}
+
+.algo-select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+/* ── 主体 ── */
+.content-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 20px 16px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.io-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  margin-bottom: 6px;
+}
+
+.io-label {
+  font-size: var(--font-size-sm, 13px);
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.io-meta {
+  font-size: var(--font-size-xs, 12px);
+  color: var(--text-tertiary);
+}
+
+.io-input,
+.io-output {
+  flex-shrink: 0;
+  width: 100%;
+  min-height: 110px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md, 6px);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-family: var(--font-mono, monospace);
+  font-size: var(--font-size-sm, 13px);
+  line-height: 1.6;
+  resize: vertical;
+  word-break: break-all;
+}
+
+.io-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--bg-primary);
+}
+
+/* 密码 / 密钥 */
+.key-field {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.key-field label {
+  flex-shrink: 0;
+  font-size: var(--font-size-sm, 13px);
+  color: var(--text-secondary);
+}
+
+.key-field input {
+  flex: 1;
+  max-width: 380px;
+  padding: 7px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm, 4px);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: var(--font-size-sm, 13px);
+  font-family: var(--font-mono, monospace);
+}
+
+.key-field input:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--bg-primary);
+}
+
+/* 操作按钮行 */
+.action-row {
+  flex-shrink: 0;
+  display: flex;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.action-btn {
+  padding: 7px 18px;
+  font-size: var(--font-size-sm, 13px);
+}
+
+/* 处理结果行 */
+.output-row {
+  margin-top: 4px;
+}
+
+.output-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hex-case {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--font-size-xs, 12px);
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.hex-case input {
+  cursor: pointer;
+}
+
+.io-output {
+  background: var(--bg-secondary);
+}
+
+/* 错误行内显示（不遮挡任何控件） */
+.io-error {
+  flex-shrink: 0;
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm, 4px);
+  background: var(--error-light);
+  border: 1px solid var(--error-border);
+  color: var(--error-text);
+  font-size: var(--font-size-xs, 12px);
+  word-break: break-all;
+}

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Work Tools 插件功能测试（12 个插件逐个真实链路，CDP 驱动真实应用）
+ * Work Tools 插件功能测试（13 个插件逐个真实链路，CDP 驱动真实应用）
  *
  * 与 e2e-test.mjs 互补：e2e 覆盖宿主级运行时（沙箱/桥接回路/主题/剪贴板/多 pane），
  * 本脚本对每个插件走「UI 同链路」的功能断言（pluginAPI.call → 宿主桥 → DLL 后端）。
@@ -414,6 +414,29 @@ async function testObjectStorage(f) {
   if (oid) { const rd = await pcall(f, "object-storage", "delete_connection", { id: oid }); report("delete_connection 清理", rd.ok, rd.e || ""); }
 }
 
+async function testCryptoTools(f) {
+  cur = "crypto-tools";
+  let r = await pcall(f, "crypto-tools", "compute", { algorithm: "md5", input: "abc" });
+  report("md5 已知向量", r.ok && get(r, "r.output") === "900150983cd24fb0d6963f7d28e17f72", r.e || "");
+  r = await pcall(f, "crypto-tools", "compute", { algorithm: "sha256", input: "abc", uppercase: true });
+  report("sha256 大写输出", r.ok && get(r, "r.output") === "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD", r.e || "");
+  r = await pcall(f, "crypto-tools", "compute", { algorithm: "hmac_sha256", input: "abc", key: "k" });
+  const hmacLen = String(get(r, "r.output") || "").length;
+  report("hmac_sha256 输出 64 hex", r.ok && hmacLen === 64, `len=${hmacLen} ${r.e || ""}`);
+  r = await pcall(f, "crypto-tools", "compute", { algorithm: "url_encode", input: "a b&c=1" });
+  report("url_encode", r.ok && get(r, "r.output") === "a%20b%26c%3D1", r.e || "");
+  r = await pcall(f, "crypto-tools", "compute", { algorithm: "url_decode", input: "a%20b%26c%3D1" });
+  report("url_decode 往返", r.ok && get(r, "r.output") === "a b&c=1", r.e || "");
+  const b64 = await pcall(f, "crypto-tools", "compute", { algorithm: "base64_encode", input: "中文x" });
+  const b64Out = get(b64, "r.output");
+  r = await pcall(f, "crypto-tools", "compute", { algorithm: "base64_decode", input: b64Out });
+  report("base64 编解码往返", b64.ok && r.ok && get(r, "r.output") === "中文x", (b64.e || "") + (r.e || ""));
+  r = await pcall(f, "crypto-tools", "compute", { algorithm: "hex_decode", input: "zz" });
+  report("hex 非法输入干净报错", !r.ok && /非法字符/.test(r.e || ""), (r.e || "").slice(0, 60));
+  r = await pcall(f, "crypto-tools", "compute", { algorithm: "hmac_md5", input: "x" });
+  report("HMAC 缺密钥报错", !r.ok && /密钥/.test(r.e || ""), (r.e || "").slice(0, 60));
+}
+
 // ── 构建 ──
 function sh0(cmd, cwd) {
   const out = execFileSync(cmd, { cwd, shell: true, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -428,12 +451,13 @@ function buildAll() {
 
 // ── 主流程 ──
 const PLUGINS = ["json-tools", "timestamp-converter", "cron-tools", "text-diff", "auth",
-  "password-manager", "db-router", "db-doc", "api-doc", "k8s-forward", "redis-client", "object-storage"];
+  "password-manager", "db-router", "db-doc", "api-doc", "k8s-forward", "redis-client", "object-storage", "crypto-tools"];
 const TESTS = {
   "json-tools": testJsonTools, "timestamp-converter": testTimestamp, "cron-tools": testCron,
   "text-diff": testTextDiff, "auth": testAuth, "password-manager": testPasswordManager,
   "db-router": testDbRouter, "db-doc": (f) => testDbDoc(f, mariadbUp), "api-doc": testApiDoc, "k8s-forward": testK8s,
   "redis-client": (f) => testRedis(f, redisUp), "object-storage": testObjectStorage,
+  "crypto-tools": testCryptoTools,
 };
 let redisUp = false;
 let mariadbUp = false;

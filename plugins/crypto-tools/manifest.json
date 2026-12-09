@@ -1,0 +1,17 @@
+{
+  "id": "crypto-tools",
+  "name": "加密编码工具",
+  "description": "常用加密/签名/编码算法计算：MD5、SHA、HMAC、URL、Base64、Hex",
+  "version": "1.0.0",
+  "icon": "🔐",
+  "author": "Work Tools Team",
+  "homepage": "https://github.com/worktools/crypto-tools",
+  "files": {
+    "macos": "libcrypto_tools.dylib",
+    "linux": "libcrypto_tools.so",
+    "windows": "crypto_tools.dll"
+  },
+  "assets": {
+    "entry": "index.html"
+  }
+}
