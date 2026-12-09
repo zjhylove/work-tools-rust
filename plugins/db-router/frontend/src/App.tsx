@@ -456,7 +456,7 @@ function App() {
               <input
                 type="text"
                 className="search-input"
-                placeholder="搜索规则..."
+                placeholder="搜索规则：按名称或关联表名筛选..."
                 value={searchQuery}
                 onInput={(e) => setSearchQuery((e.target as HTMLInputElement).value)}
               />
