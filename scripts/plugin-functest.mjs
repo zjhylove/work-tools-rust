@@ -424,10 +424,9 @@ async function testCryptoTools(f) {
   const sha3Hex = String(get(r, "r.output") || "").toLowerCase();
   report("sha3 Keccak-512 与 CryptoJS 一致", r.ok && sha3Hex === "d135bb84d0439dbac432247ee573a23ea7d3c9deb2a968eb31d47c4fb45f1ef4422d6c531b5b9bd6f449ebcc449ea94d0a8f05f62130fda612da53c79659f609", `${r.e || ""} got=${sha3Hex.slice(0, 24)}`);
   r = await pcall(f, "crypto-tools", "compute", { algorithm: "hmacsha256", input: "abc", key: "k" });
-  const hmacLen = String(get(r, "r.output") || "").length;
-  report("hmacsha256 输出 64 hex", r.ok && hmacLen === 64, `len=${hmacLen} ${r.e || ""}`);
+  report("hmacsha256 已知向量", r.ok && get(r, "r.output") === "342e519ce0ad6c03a36b98eeb3f1d130db4813b9df4d1160eda488d712dc78ee", r.e || "");
   r = await pcall(f, "crypto-tools", "compute", { algorithm: "hmacsha256", input: "abc" });
-  report("HMAC 缺密钥报错", !r.ok && /密钥/.test(r.e || ""), (r.e || "").slice(0, 60));
+  report("HMAC 缺密钥报错", !r.ok && /密钥/.test(r.e || "") && !/panicked/i.test(r.e || ""), (r.e || "").slice(0, 60));
   // AES 加密 → 解密反向往返（OpenSSL 旧格式）
   r = await pcall(f, "crypto-tools", "compute", { algorithm: "aes", input: "functest 往返 中文", key: "functest-pw" });
   const aesCt = get(r, "r.output");
@@ -449,12 +448,16 @@ async function testCryptoTools(f) {
   report("url_decode 往返", r.ok && get(r, "r.output") === "a b&c=1", r.e || "");
   const b64 = await pcall(f, "crypto-tools", "compute", { algorithm: "base64", input: "中文x" });
   const b64Out = get(b64, "r.output");
+  report("base64 编码已知值", b64.ok && b64Out === "5Lit5paHeA==", (b64.e || "") + ` got=${String(b64Out).slice(0, 20)}`);
   r = await pcall(f, "crypto-tools", "compute", { algorithm: "base64", input: b64Out, decode: true });
-  report("base64 编解码往返", b64.ok && r.ok && get(r, "r.output") === "中文x", (b64.e || "") + (r.e || ""));
+  report("base64 编解码往返", b64.ok && r.ok && get(r, "r.output") === "中文x", (r.e || "").slice(0, 60));
   r = await pcall(f, "crypto-tools", "compute", { algorithm: "hex", input: "zz", decode: true });
-  report("hex 非法输入干净报错", !r.ok && /非法字符/.test(r.e || ""), (r.e || "").slice(0, 60));
+  report("hex 非法输入干净报错", !r.ok && /非法字符/.test(r.e || "") && !/panicked/i.test(r.e || ""), (r.e || "").slice(0, 60));
   r = await pcall(f, "crypto-tools", "compute", { algorithm: "latin1", input: "oké", uppercase: true });
   report("latin1 编码 hex", r.ok && get(r, "r.output") === "6F6B E9".replace(" ", ""), r.e || "");
+  // 多行 Base64（带换行/空白）也应能解码 —— 过滤全部 ASCII 空白
+  r = await pcall(f, "crypto-tools", "compute", { algorithm: "base64", input: "5L2g\n 5aW9", decode: true });
+  report("base64 多行空白输入解码", r.ok && get(r, "r.output") === "你好", r.e || "");
 }
 
 // ── 构建 ──

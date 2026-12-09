@@ -120,18 +120,24 @@ function App() {
   const [iterations, setIterations] = useState("250000");
   const [output, setOutput] = useState("");
   const [error, setError] = useState("");
+  const [computing, setComputing] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>();
+  // 在途请求序号：只允许最后一次发起的计算落地，防止迟到响应覆盖新状态
+  const seqRef = useRef(0);
 
   const kk = keyKind(algorithm);
   const dk = dirKind(algorithm);
   const isPbkdf2 = algorithm === "pbkdf2";
 
   const doCompute = async () => {
+    const seq = ++seqRef.current;
     if (!input) {
       setOutput("");
       setError("");
+      setComputing(false);
       return;
     }
+    setComputing(true);
     try {
       const params: Record<string, unknown> = { algorithm, input };
       if (kk) params.key = key;
@@ -142,15 +148,19 @@ function App() {
       if (HEX_CASE(algorithm)) params.uppercase = uppercase;
       if (isPbkdf2) params.iterations = Math.max(1, parseInt(iterations) || 250000);
       const r = await window.pluginAPI.call("crypto-tools", "compute", params);
+      if (seq !== seqRef.current) return; // 迟到的旧请求，丢弃
       setOutput(String(r?.output ?? ""));
       setError("");
     } catch (e) {
+      if (seq !== seqRef.current) return;
       setOutput("");
       setError(
         String(e)
           .replace(/^Error:\s*/, "")
           .replace(/^插件方法调用失败:\s*/, "")
       );
+    } finally {
+      if (seq === seqRef.current) setComputing(false);
     }
   };
 
@@ -209,7 +219,13 @@ function App() {
           className="algo-select"
           value={algorithm}
           onChange={(e) => {
-            setAlgorithm(e.target.value);
+            const next = e.target.value;
+            if (next !== algorithm) {
+              // 立即清空旧算法残留，避免防抖窗口内旧输出/错误被复制或作为输入
+              setOutput("");
+              setError("");
+            }
+            setAlgorithm(next);
             setDecode(false);
           }}
           title="切换算法"
@@ -286,8 +302,9 @@ function App() {
 
         {/* 操作按钮行 */}
         <div className="action-row">
-          <button className="wt-btn wt-btn--primary action-btn" onClick={doCompute} disabled={!input}>
-            计算
+          <button className="wt-btn wt-btn--primary action-btn" onClick={doCompute} disabled={!input || computing}>
+            {computing && <span className="wt-spinner" />}
+            {computing ? "计算中..." : "计算"}
           </button>
           <button className="wt-btn wt-btn--secondary action-btn" onClick={loadSample}>实例演示</button>
           <button className="wt-btn wt-btn--secondary action-btn" onClick={clearAll} disabled={!input && !output}>清空</button>

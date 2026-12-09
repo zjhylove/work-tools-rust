@@ -33,7 +33,7 @@ cd tauri-app && npx tsc --noEmit            # TypeScript 类型检查
 node scripts/e2e-test.mjs                   # 完整流程（构建 → 部署 → 断言 → 恢复现场）
 node scripts/e2e-test.mjs --no-build        # 跳过构建（需已构建过一次）
 
-# 插件功能测试（12 插件逐个真实链路：桥接 + DLL 后端 + 外部服务，约 3 分钟）
+# 插件功能测试（13 插件逐个真实链路：桥接 + DLL 后端 + 外部服务，约 3 分钟）
 node scripts/plugin-functest.mjs            # 完整流程（构建 → 测试 → 清理）
 node scripts/plugin-functest.mjs --no-build # 跳过构建（需已构建过一次）
 # 依赖：便携 MariaDB（db-doc 真实链路）、Redis（redis-client，缺失走错误路径）、
@@ -77,6 +77,7 @@ work-tools-rust/
 │   ├── cron-tools/         # Cron表达式解析/可视化
 │   ├── redis-client/       # Redis 客户端 (Key/多类型操作)
 │   ├── api-doc/            # API文档生成 (Spring Boot JAR解析)
+│   ├── crypto-tools/       # 加密编码工具 (哈希/HMAC/URL/Base64/Hex 等 29+2 算法)
 │   └── ...
 ├── shared/
 │   ├── types/             # 共享数据类型

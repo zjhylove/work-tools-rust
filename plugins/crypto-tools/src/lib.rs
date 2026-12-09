@@ -50,8 +50,16 @@ impl CryptoTools {
     // ── 基础工具 ──
 
     fn to_hex(bytes: &[u8], uppercase: bool) -> String {
-        let s: String = bytes.iter().map(|b| format!("{:02x}", b)).collect();
-        if uppercase { s.to_uppercase() } else { s }
+        // 查表 + 单次分配（避免逐字节 format! 多次分配）
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        const HEX_UP: &[u8; 16] = b"0123456789ABCDEF";
+        let table = if uppercase { HEX_UP } else { HEX };
+        let mut s = String::with_capacity(bytes.len() * 2);
+        for &b in bytes {
+            s.push(table[(b >> 4) as usize] as char);
+            s.push(table[(b & 0x0f) as usize] as char);
+        }
+        s
     }
 
     fn hex_decode(s: &str) -> Result<Vec<u8>> {
@@ -359,9 +367,11 @@ impl CryptoTools {
                     "hmacmd5" => hmac_run!(Md5),
                     "hmacsha1" => hmac_run!(Sha1),
                     "hmacsha224" => hmac_run!(Sha224),
+                    "hmacsha256" => hmac_run!(Sha256),
                     "hmacsha384" => hmac_run!(Sha384),
                     "hmacsha512" => hmac_run!(Sha512),
-                    _ => hmac_run!(Sha256),
+                    // 不再静默兜底：外层若新增 HMAC 算法未同步到此会立刻暴露而非错算
+                    _ => return Err(anyhow!("不支持的 HMAC 算法: {algorithm}")),
                 };
                 Ok(Self::to_hex(&out, uppercase))
             }
@@ -394,7 +404,9 @@ impl CryptoTools {
             "url_encode" | "url_decode" => Self::url_decode(input),
             "base64" => {
                 if decode {
-                    let bytes = STANDARD.decode(input.trim()).map_err(|e| anyhow!("Base64 解码失败：{}", e))?;
+                    // 过滤全部 ASCII 空白（含折行/换行），避免美化过的多行 Base64 直接报隐晦错误
+                    let cleaned: String = input.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+                    let bytes = STANDARD.decode(cleaned).map_err(|e| anyhow!("Base64 解码失败：{}", e))?;
                     String::from_utf8(bytes).map_err(|_| anyhow!("Base64 解码失败：结果不是有效 UTF-8 文本"))
                 } else {
                     Ok(STANDARD.encode(input.as_bytes()))
@@ -402,7 +414,8 @@ impl CryptoTools {
             }
             "base64url" => {
                 if decode {
-                    let bytes = URL_SAFE_NO_PAD.decode(input.trim()).map_err(|e| anyhow!("Base64URL 解码失败：{}", e))?;
+                    let cleaned: String = input.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+                    let bytes = URL_SAFE_NO_PAD.decode(cleaned).map_err(|e| anyhow!("Base64URL 解码失败：{}", e))?;
                     String::from_utf8(bytes).map_err(|_| anyhow!("Base64URL 解码失败：结果不是有效 UTF-8 文本"))
                 } else {
                     Ok(URL_SAFE_NO_PAD.encode(input.as_bytes()))
@@ -480,15 +493,21 @@ impl Plugin for CryptoTools {
     ) -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
         match method {
             "compute" => {
-                let algorithm = params
-                    .get("algorithm")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| anyhow!("缺少 algorithm 参数"))?;
-                let input = params
-                    .get("input")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| anyhow!("缺少 input 参数"))?;
-                let key = params.get("key").and_then(|v| v.as_str());
+                let algorithm = match params.get("algorithm") {
+                    Some(Value::String(s)) => s.as_str(),
+                    Some(_) => return Err(anyhow!("algorithm 参数类型错误：应为字符串").into()),
+                    None => return Err(anyhow!("缺少 algorithm 参数").into()),
+                };
+                let input = match params.get("input") {
+                    Some(Value::String(s)) => s.as_str(),
+                    Some(_) => return Err(anyhow!("input 参数类型错误：应为字符串").into()),
+                    None => return Err(anyhow!("缺少 input 参数").into()),
+                };
+                let key = match params.get("key") {
+                    None => None,
+                    Some(Value::String(s)) => Some(s.as_str()),
+                    Some(_) => return Err(anyhow!("key 参数类型错误：应为字符串").into()),
+                };
                 let uppercase = params.get("uppercase").and_then(|v| v.as_bool()).unwrap_or(false);
                 let decode = params
                     .get("decode")
