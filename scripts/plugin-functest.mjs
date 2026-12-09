@@ -420,21 +420,41 @@ async function testCryptoTools(f) {
   report("md5 已知向量", r.ok && get(r, "r.output") === "900150983cd24fb0d6963f7d28e17f72", r.e || "");
   r = await pcall(f, "crypto-tools", "compute", { algorithm: "sha256", input: "abc", uppercase: true });
   report("sha256 大写输出", r.ok && get(r, "r.output") === "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD", r.e || "");
-  r = await pcall(f, "crypto-tools", "compute", { algorithm: "hmac_sha256", input: "abc", key: "k" });
+  r = await pcall(f, "crypto-tools", "compute", { algorithm: "sha3", input: "The quick brown fox jumps over the lazy dog" });
+  const sha3Hex = String(get(r, "r.output") || "").toLowerCase();
+  report("sha3 Keccak-512 与 CryptoJS 一致", r.ok && sha3Hex === "d135bb84d0439dbac432247ee573a23ea7d3c9deb2a968eb31d47c4fb45f1ef4422d6c531b5b9bd6f449ebcc449ea94d0a8f05f62130fda612da53c79659f609", `${r.e || ""} got=${sha3Hex.slice(0, 24)}`);
+  r = await pcall(f, "crypto-tools", "compute", { algorithm: "hmacsha256", input: "abc", key: "k" });
   const hmacLen = String(get(r, "r.output") || "").length;
-  report("hmac_sha256 输出 64 hex", r.ok && hmacLen === 64, `len=${hmacLen} ${r.e || ""}`);
+  report("hmacsha256 输出 64 hex", r.ok && hmacLen === 64, `len=${hmacLen} ${r.e || ""}`);
+  r = await pcall(f, "crypto-tools", "compute", { algorithm: "hmacsha256", input: "abc" });
+  report("HMAC 缺密钥报错", !r.ok && /密钥/.test(r.e || ""), (r.e || "").slice(0, 60));
+  // AES 加密 → 解密反向往返（OpenSSL 旧格式）
+  r = await pcall(f, "crypto-tools", "compute", { algorithm: "aes", input: "functest 往返 中文", key: "functest-pw" });
+  const aesCt = get(r, "r.output");
+  r = await pcall(f, "crypto-tools", "compute", { algorithm: "aes", input: aesCt, key: "functest-pw", decode: true });
+  report("aes 解密往返", r.ok && get(r, "r.output") === "functest 往返 中文", r.e || "");
+  // 错误密码应拒绝（CBC 填充校验）
+  r = await pcall(f, "crypto-tools", "compute", { algorithm: "aes", input: aesCt, key: "wrong-pw", decode: true });
+  report("aes 错误密码干净报错", !r.ok && /填充|解密失败/i.test(r.e || ""), (r.e || "").slice(0, 80));
+  r = await pcall(f, "crypto-tools", "compute", { algorithm: "rabbit", input: "rabbit roundtrip 中文", key: "Demo-Rabbit-Password" });
+  const rab = get(r, "r.output");
+  r = await pcall(f, "crypto-tools", "compute", { algorithm: "rabbit", input: rab, key: "Demo-Rabbit-Password", decode: true });
+  report("rabbit 解密往返", r.ok && get(r, "r.output") === "rabbit roundtrip 中文", r.e || "");
+  // PBKDF2（password/salt/250000 迭代 → 已知向量）
+  r = await pcall(f, "crypto-tools", "compute", { algorithm: "pbkdf2", input: "password", key: "salt", iterations: 250000 });
+  report("pbkdf2 已知向量", r.ok && get(r, "r.output") === "485fb4210c882c6b3b412edb8363f111", r.e || "");
   r = await pcall(f, "crypto-tools", "compute", { algorithm: "url_encode", input: "a b&c=1" });
   report("url_encode", r.ok && get(r, "r.output") === "a%20b%26c%3D1", r.e || "");
   r = await pcall(f, "crypto-tools", "compute", { algorithm: "url_decode", input: "a%20b%26c%3D1" });
   report("url_decode 往返", r.ok && get(r, "r.output") === "a b&c=1", r.e || "");
-  const b64 = await pcall(f, "crypto-tools", "compute", { algorithm: "base64_encode", input: "中文x" });
+  const b64 = await pcall(f, "crypto-tools", "compute", { algorithm: "base64", input: "中文x" });
   const b64Out = get(b64, "r.output");
-  r = await pcall(f, "crypto-tools", "compute", { algorithm: "base64_decode", input: b64Out });
+  r = await pcall(f, "crypto-tools", "compute", { algorithm: "base64", input: b64Out, decode: true });
   report("base64 编解码往返", b64.ok && r.ok && get(r, "r.output") === "中文x", (b64.e || "") + (r.e || ""));
-  r = await pcall(f, "crypto-tools", "compute", { algorithm: "hex_decode", input: "zz" });
+  r = await pcall(f, "crypto-tools", "compute", { algorithm: "hex", input: "zz", decode: true });
   report("hex 非法输入干净报错", !r.ok && /非法字符/.test(r.e || ""), (r.e || "").slice(0, 60));
-  r = await pcall(f, "crypto-tools", "compute", { algorithm: "hmac_md5", input: "x" });
-  report("HMAC 缺密钥报错", !r.ok && /密钥/.test(r.e || ""), (r.e || "").slice(0, 60));
+  r = await pcall(f, "crypto-tools", "compute", { algorithm: "latin1", input: "oké", uppercase: true });
+  report("latin1 编码 hex", r.ok && get(r, "r.output") === "6F6B E9".replace(" ", ""), r.e || "");
 }
 
 // ── 构建 ──
