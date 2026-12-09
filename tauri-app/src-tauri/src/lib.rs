@@ -82,7 +82,6 @@ pub fn run() {
         .setup(|app| {
             let manager = plugin_manager.clone();
             let handle = app.handle().clone();
-            let handle_for_drop = handle.clone();
             tauri::async_runtime::spawn(async move {
                 if let Err(e) = manager.init().await {
                     tracing::error!("插件管理器初始化失败: {}", e);
