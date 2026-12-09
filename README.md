@@ -49,6 +49,7 @@ The dev server starts the frontend on `http://localhost:1420` with hot reload, a
 | ⏱️ | **cron-tools** | Cron expression parsing, validation, and execution schedule visualization |
 | 🔴 | **redis-client** | Redis key browsing and multi-type value operations |
 | 📄 | **api-doc** | API documentation generation from Spring Boot JAR analysis |
+| 🔐 | **crypto-tools** | Hashing/HMAC/symmetric encryption/KDF/encoding (MD5, SHA, AES, PBKDF2, Base64, URL) aligned with jyshare 29+2 algorithms, CryptoJS-compatible |
 
 ## Documentation
 

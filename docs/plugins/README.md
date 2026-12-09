@@ -1,6 +1,6 @@
 # Work Tools 插件目录
 
-Work Tools Platform 内置 12 个插件，覆盖开发、运维、安全等场景。所有插件均采用 Rust 后端 + React 前端架构，通过动态库（cdylib）加载，iframe srcdoc 渲染。
+Work Tools Platform 内置 13 个插件，覆盖开发、运维、安全等场景。所有插件均采用 Rust 后端 + React 前端架构，通过动态库（cdylib）加载，iframe + `wtplugin://` 协议伺服渲染。
 
 ---
 
@@ -20,6 +20,7 @@ Work Tools Platform 内置 12 个插件，覆盖开发、运维、安全等场�
 | ⏱ | Cron 表达式工具 | `cron-tools` | Cron 表达式解析、人类可读描述、下次执行时间预览、可视化构建 | [文档](./cron-tools.md) |
 | 🔴 | Redis 客户端 | `redis-client` | Redis 数据库管理工具，支持 Key 浏览、多数据类型操作、SSH 隧道 | [文档](./redis-client.md) |
 | 📄 | API 文档生成 | `api-doc` | 解析 Spring Boot JAR 包,自动生成 API 接口文档 (Markdown/HTML) | [文档](./api-doc.md) |
+| 🔐 | 加密编码工具 | `crypto-tools` | 哈希/HMAC/对称加密/密钥派生/编码计算，对齐 jyshare 29+2 算法，与 CryptoJS 互通 | [文档](./crypto-tools.md) |
 
 ---
 
@@ -43,6 +44,7 @@ Work Tools Platform 内置 12 个插件，覆盖开发、运维、安全等场�
 ### 安全
 - **密码管理器** -- 加密密码存储
 - **双因素验证** -- TOTP 验证码
+- **加密编码工具** -- 哈希/HMAC/对称加密/编码计算
 
 ### 文档
 - **API 文档生成** -- Spring Boot API 文档自动生成
@@ -55,7 +57,7 @@ Work Tools Platform 内置 12 个插件，覆盖开发、运维、安全等场�
 |---|---|
 | `filesystem` | password-manager, text-diff, db-doc, k8s-forward, db-router, object-storage, api-doc |
 | `network` | db-doc, k8s-forward, object-storage, redis-client, api-doc |
-| `clipboard` | password-manager, auth, text-diff |
+| `clipboard` | password-manager, auth, text-diff, crypto-tools |
 
 ## 通用架构
 

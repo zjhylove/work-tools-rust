@@ -29,7 +29,7 @@ work-tools-rust/
 │   │       └── tokens.css        # 全局设计令牌 (浅色 + 暗色)
 │   └── src-tauri/src/            # Rust 后端
 │       ├── lib.rs                # 应用初始化、Tauri builder 配置
-│       ├── commands.rs           # 21 个 Tauri command (IPC 接口)
+│       ├── commands.rs           # 18 个 Tauri command (IPC 接口)
 │       ├── plugin_manager.rs     # 动态库加载、插件生命周期
 │       ├── plugin_package.rs     # .wtplugin.zip 解析、验证、安装
 │       ├── plugin_registry.rs    # 插件注册表 (持久化元数据)
@@ -50,6 +50,7 @@ work-tools-rust/
 │   ├── cron-tools/               # Cron 表达式解析/可视化
 │   ├── redis-client/             # Redis 客户端 (Key/多类型操作)
 │   ├── api-doc/                  # API 文档生成 (Spring Boot JAR 解析)
+│   ├── crypto-tools/             # 加密编码工具 (哈希/HMAC/对称加密/KDF/编码 29+2 算法)
 │   └── ...                       # 更多插件
 ├── shared/
 │   ├── types/                    # 共享数据类型 (PluginInfo 等)
@@ -230,7 +231,7 @@ interface PluginAPI {
   → 前端接收 JSON 结果
 ```
 
-### Tauri Commands (21 个)
+### Tauri Commands (18 个)
 
 定义在 `commands.rs`，按功能分组：
 
@@ -239,6 +240,7 @@ interface PluginAPI {
 | 插件核心 | `get_installed_plugins` | 获取已加载插件列表 |
 | | `call_plugin_method` | 调用插件方法（核心 API） |
 | | `read_plugin_asset` | 读取插件前端资源文件 |
+| | `plugin_asset_exists` | 检查插件前端资源是否存在 |
 | 配置 | `get_plugin_config` | 读取插件配置 |
 | | `set_plugin_config` | 保存插件配置 |
 | 插件商店 | `import_plugin_package` | 导入 .wtplugin.zip |

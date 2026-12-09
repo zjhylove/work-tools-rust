@@ -56,7 +56,7 @@ work-tools-rust/
 │   ├── src/               # React 前端
 │   └── src-tauri/src/     # Rust 后端
 │       ├── lib.rs              # 应用初始化、Tauri builder
-│       ├── commands.rs         # 21 个 Tauri 命令
+│       ├── commands.rs         # 18 个 Tauri 命令
 │       ├── plugin_manager.rs   # 动态库加载、插件生命周期
 │       ├── plugin_package.rs   # .wtplugin.zip 解析安装
 │       ├── plugin_registry.rs  # 插件注册表管理

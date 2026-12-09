@@ -35,10 +35,10 @@ iframe JS → window.pluginAPI.call(pluginId, method, params)
 | 目录 | 用途 |
 |---|---|
 | `tauri-app/src/` | React 宿主前端（App、PluginPlaceholder、PluginStore、LogViewer、ErrorBoundary） |
-| `tauri-app/src-tauri/src/` | Rust 宿主：lib.rs、commands.rs（17 个 Tauri 命令）、plugin_manager.rs、plugin_package.rs、plugin_registry.rs、logger.rs、config.rs、paths.rs、path_safety.rs、tray.rs |
+| `tauri-app/src-tauri/src/` | Rust 宿主：lib.rs、commands.rs（18 个 Tauri 命令）、plugin_manager.rs、plugin_package.rs、plugin_registry.rs、logger.rs、config.rs、paths.rs、path_safety.rs、tray.rs |
 | `shared/plugin-api/` | `Plugin` trait、`PluginStorage`、`crypto`（AES-256-GCM）、`utils` |
 | `shared/types/` | 共享结构 `PluginInfo` |
-| `plugins/<name>/` | 12 个插件 crate（`api-doc, auth-plugin, cron-tools, db-doc, db-router, json-tools, k8s-forward, object-storage, password-manager, redis-client, text-diff, timestamp-converter`），各自含 `Cargo.toml` + `manifest.json` + `src/` + `frontend/` |
+| `plugins/<name>/` | 13 个插件 crate（`api-doc, auth-plugin, cron-tools, crypto-tools, db-doc, db-router, json-tools, k8s-forward, object-storage, password-manager, redis-client, text-diff, timestamp-converter`），各自含 `Cargo.toml` + `manifest.json` + `src/` + `frontend/` |
 | `plugins/<name>/assets/` | 插件前端的**构建产物**（已 gitignore — 不要提交） |
 | `scripts/` | `build-plugins.{sh,ps1}`（自动发现打包器）、`check-env.{sh,ps1}`、构建文档 |
 | `docs/` | architecture、plugin-development、contributing、release-process、各插件文档 |
