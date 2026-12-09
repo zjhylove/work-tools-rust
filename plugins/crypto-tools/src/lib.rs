@@ -213,7 +213,6 @@ impl CryptoTools {
 
     fn rabbit_keystream(key16: &[u8], iv: Option<&[u8]>, legacy: bool, data_len: usize) -> Vec<u8> {
         let rot16 = |v: u32| v.rotate_left(16);
-        let rot8 = |v: u32| v.rotate_left(8);
 
         // K = key 的 4 个 32 位字（大端）；现代版先做相邻字节端序交换
         let mut k = [0u32; 4];
@@ -390,7 +389,8 @@ impl CryptoTools {
                 let salt = key.unwrap_or("");
                 let salt = salt.trim().as_bytes();
                 let mut out = [0u8; 16]; // 128 位（与 jyshare 默认一致）
-                pbkdf2::pbkdf2::<Hmac<Sha256>>(input.as_bytes(), salt, iterations, &mut out);
+                pbkdf2::pbkdf2::<Hmac<Sha256>>(input.as_bytes(), salt, iterations, &mut out)
+                    .map_err(|e| anyhow!("PBKDF2 计算失败：{e}"))?;
                 Ok(Self::to_hex(&out, uppercase))
             }
             "evpkdf" => {
@@ -550,7 +550,7 @@ fn rc4_crypt(key: &[u8], data: &mut [u8], drop: usize) {
     }
     let mut i = 0usize;
     let mut j = 0usize;
-    let mut prga = |s: &mut [u8; 256], i: &mut usize, j: &mut usize, out: &mut [u8]| {
+    let prga = |s: &mut [u8; 256], i: &mut usize, j: &mut usize, out: &mut [u8]| {
         for b in out.iter_mut() {
             *i = (*i + 1) & 0xff;
             *j = (*j + s[*i] as usize) & 0xff;
@@ -576,7 +576,6 @@ mod tests {
     const INPUT: &str = "Runoob 测试中文";
 
     fn bytes(hex: &str) -> Vec<u8> {
-        hex.split_whitespace().collect::<String>().len();
         (0..hex.len())
             .step_by(2)
             .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
