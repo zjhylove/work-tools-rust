@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { useEscClose } from "../useEscClose";
 import type { ForwardRule, SshConnection, SshStatus } from "../types";
 
 declare global {
@@ -18,17 +19,11 @@ export default function TabSshForward() {
   const [connectingId, setConnectingId] = useState<string | null>(null);
   const [confirmState, setConfirmState] = useState<{ message: string; onConfirm: () => void } | null>(null);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      // ESC 依次关闭最上层的弹窗（确认 > 编辑）
-      if (confirmState) setConfirmState(null);
-      else if (editingRule) { setEditingRule(null); setIsNewRule(false); }
-      else if (editingConn) setEditingConn(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [confirmState, editingConn, editingRule]);
+  useEscClose(!!(confirmState || editingRule || editingConn), () => {
+    if (confirmState) setConfirmState(null);
+    else if (editingRule) { setEditingRule(null); setIsNewRule(false); }
+    else if (editingConn) setEditingConn(null);
+  });
 
   const call = useCallback(async (method: string, params?: unknown) => {
     return await window.pluginAPI.call(PLUGIN_ID, method, (params ?? {}) as Record<string, unknown>);
@@ -243,10 +238,10 @@ export default function TabSshForward() {
       <div className="card">
         <div className="card-header" style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
           <span>SSH 连接管理</span>
-          <button className="btn btn-primary btn-sm" onClick={() => setEditingConn({ id: undefined, name: "", host: "", port: 22, username: "", password: "" })}>+ 添加 SSH</button>
+          <button className="wt-btn wt-btn--primary wt-btn--sm" onClick={() => setEditingConn({ id: undefined, name: "", host: "", port: 22, username: "", password: "" })}>+ 添加 SSH</button>
         </div>
         {connections.length === 0 ? (
-          <div style={{textAlign:"center",color:"var(--text-tertiary)",padding:20}}>暂无 SSH 连接，点击右上角添加</div>
+          <div className="empty-cell">暂无 SSH 连接，点击右上角添加</div>
         ) : (
           <table>
             <thead><tr><th>名称</th><th>地址</th><th>状态</th><th>操作</th></tr></thead>
@@ -267,16 +262,16 @@ export default function TabSshForward() {
                   </td>
                   <td style={{whiteSpace:"nowrap"}}>
                     {c.status === "Connected" ? (
-                      <button className="btn btn-danger btn-sm" onClick={() => handleDisconnect(c.connection_id!)}>断开</button>
+                      <button className="wt-btn wt-btn--danger wt-btn--sm" onClick={() => handleDisconnect(c.connection_id!)}>断开</button>
                     ) : c.status === "Reconnecting" ? (
-                      <button className="btn btn-secondary btn-sm" disabled>重连中...</button>
+                      <button className="wt-btn wt-btn--secondary wt-btn--sm" disabled>重连中...</button>
                     ) : connectingId === c.connection_id ? (
-                      <button className="btn btn-primary btn-sm" disabled><span className="wt-spinner"></span> 连接中</button>
+                      <button className="wt-btn wt-btn--primary wt-btn--sm" disabled><span className="wt-spinner"></span> 连接中</button>
                     ) : (
-                      <button className="btn btn-primary btn-sm" onClick={() => handleConnect(c.connection_id!)}>连接</button>
+                      <button className="wt-btn wt-btn--primary wt-btn--sm" onClick={() => handleConnect(c.connection_id!)}>连接</button>
                     )}
-                    <button className="btn btn-secondary btn-sm" style={{marginLeft:4}} onClick={() => handleEditConnection(c.connection_id!)}>编辑</button>
-                    <button className="btn btn-danger btn-sm" style={{marginLeft:4}} onClick={() => requestRemoveConnection(c)}>删除</button>
+                    <button className="wt-btn wt-btn--secondary wt-btn--sm" style={{marginLeft:4}} onClick={() => handleEditConnection(c.connection_id!)}>编辑</button>
+                    <button className="wt-btn wt-btn--sm danger-outline" style={{marginLeft:4}} onClick={() => requestRemoveConnection(c)}>删除</button>
                   </td>
                 </tr>
               ))}
@@ -287,9 +282,9 @@ export default function TabSshForward() {
 
       <div className="card">
         <div className="card-header" style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-          <span style={{display:"flex",alignItems:"center",gap:8}}>
+          <span style={{display:"flex",alignItems:"center",gap:8,whiteSpace:"nowrap"}}>
             转发规则
-            <select value={selectedConnId} onChange={e => setSelectedConnId(e.target.value)} style={{fontSize:12,padding:"2px 4px"}}>
+            <select className="wt-form-input" value={selectedConnId} onChange={e => setSelectedConnId(e.target.value)} style={{fontSize:12,padding:"2px 4px"}}>
               <option value="">全部连接</option>
               {connections.map(c => (
                 <option key={c.connection_id} value={c.connection_id}>{c.connection_name}</option>
@@ -297,9 +292,9 @@ export default function TabSshForward() {
             </select>
           </span>
           <div style={{display:"flex",gap:8}}>
-            <button className="btn btn-primary btn-sm" onClick={handleAddRule}>+ 添加规则</button>
-            <button className="btn btn-secondary btn-sm" onClick={handleImport}>导入</button>
-            <button className="btn btn-secondary btn-sm" onClick={handleExport}>导出</button>
+            <button className="wt-btn wt-btn--primary wt-btn--sm" onClick={handleAddRule}>+ 添加规则</button>
+            <button className="wt-btn wt-btn--secondary wt-btn--sm" onClick={handleImport}>导入</button>
+            <button className="wt-btn wt-btn--secondary wt-btn--sm" onClick={handleExport}>导出</button>
           </div>
         </div>
         <table>
@@ -321,7 +316,7 @@ export default function TabSshForward() {
                 <td>{r.name}</td>
                 <td>{r.local_host}</td>
                 <td>{r.local_port}</td>
-                <td>{r.remote_host}</td>
+                <td className="td-ellipsis" title={r.remote_host}>{r.remote_host}</td>
                 <td>{r.remote_port}</td>
                 <td>
                   <span className={`status-dot ${activeIds.has(r.id) ? "online" : "offline"}`} />
@@ -329,51 +324,53 @@ export default function TabSshForward() {
                 </td>
                 {!selectedConnId && <td>{getConnectionName(r.ssh_connection_id)}</td>}
                 <td>
-                  <button className="btn btn-secondary btn-sm" onClick={() => { setEditingRule(r); setIsNewRule(false); }} style={{marginRight:4}}>编辑</button>
-                  <button className="btn btn-danger btn-sm" onClick={() => requestDeleteRule(r)}>删除</button>
+                  <button className="wt-btn wt-btn--secondary wt-btn--sm" onClick={() => { setEditingRule(r); setIsNewRule(false); }} style={{marginRight:4}}>编辑</button>
+                  <button className="wt-btn wt-btn--sm danger-outline" onClick={() => requestDeleteRule(r)}>删除</button>
                 </td>
               </tr>
             ))}
-            {filteredRules.length === 0 && <tr><td colSpan={selectedConnId ? 7 : 8} style={{textAlign:"center",color:"var(--text-tertiary)",padding:20}}>暂无规则</td></tr>}
+            {filteredRules.length === 0 && <tr><td colSpan={selectedConnId ? 7 : 8} className="empty-cell">暂无规则</td></tr>}
           </tbody>
         </table>
       </div>
 
       {editingConn && (
-        <div className="modal-overlay" onClick={() => setEditingConn(null)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
-            <h3>{editingConn.id ? "编辑 SSH 连接" : "添加 SSH 连接"}</h3>
+        <div className="wt-modal-overlay" onClick={() => setEditingConn(null)}>
+          <div className="wt-modal" onClick={e => e.stopPropagation()}>
+            <div className="wt-modal-header"><h3>{editingConn.id ? "编辑 SSH 连接" : "添加 SSH 连接"}</h3></div><div className="wt-modal-body">
             <div className="form-row">
-              <div className="form-group"><label>名称</label><input value={editingConn.name} onChange={e => setEditingConn({...editingConn, name: e.target.value})} placeholder="如：生产环境" /></div>
-              <div className="form-group"><label>主机地址</label><input value={editingConn.host} onChange={e => setEditingConn({...editingConn, host: e.target.value})} placeholder="10.73.x.x" /></div>
-              <div className="form-group"><label>端口</label><input type="number" value={editingConn.port} onChange={e => setEditingConn({...editingConn, port: +e.target.value})} /></div>
+              <div className="form-group"><label className="wt-form-label">名称</label><input className="wt-form-input" value={editingConn.name} onChange={e => setEditingConn({...editingConn, name: e.target.value})} placeholder="如：生产环境" /></div>
+              <div className="form-group"><label className="wt-form-label">主机地址</label><input className="wt-form-input" value={editingConn.host} onChange={e => setEditingConn({...editingConn, host: e.target.value})} placeholder="10.73.x.x" /></div>
+              <div className="form-group"><label className="wt-form-label">端口</label><input className="wt-form-input" type="number" value={editingConn.port} onChange={e => setEditingConn({...editingConn, port: +e.target.value})} /></div>
             </div>
             <div className="form-row">
-              <div className="form-group"><label>用户名</label><input value={editingConn.username} onChange={e => setEditingConn({...editingConn, username: e.target.value})} /></div>
-              <div className="form-group"><label>密码</label><input type="password" value={editingConn.password} onChange={e => setEditingConn({...editingConn, password: e.target.value})} placeholder={editingConn.id ? "留空则不修改" : ""} /></div>
+              <div className="form-group"><label className="wt-form-label">用户名</label><input className="wt-form-input" value={editingConn.username} onChange={e => setEditingConn({...editingConn, username: e.target.value})} /></div>
+              <div className="form-group"><label className="wt-form-label">密码</label><input className="wt-form-input" type="password" value={editingConn.password} onChange={e => setEditingConn({...editingConn, password: e.target.value})} placeholder={editingConn.id ? "留空则不修改" : ""} /></div>
             </div>
             <div className="modal-actions">
-              <button className="btn btn-secondary" onClick={() => setEditingConn(null)}>取消</button>
-              <button className="btn btn-primary" onClick={handleSaveConnection}>保存</button>
+              <button className="wt-btn wt-btn--secondary" onClick={() => setEditingConn(null)}>取消</button>
+              <button className="wt-btn wt-btn--primary" onClick={handleSaveConnection}>保存</button>
+            </div>
             </div>
           </div>
         </div>
       )}
 
       {editingRule && (
-        <div className="modal-overlay" onClick={() => setEditingRule(null)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
-            <h3>编辑规则</h3>
+        <div className="wt-modal-overlay" onClick={() => setEditingRule(null)}>
+          <div className="wt-modal" onClick={e => e.stopPropagation()}>
+            <div className="wt-modal-header"><h3>编辑规则</h3></div><div className="wt-modal-body">
             <div className="form-row">
-              <div className="form-group"><label>名称</label><input value={editingRule.name} onChange={e => setEditingRule({...editingRule, name: e.target.value})} /></div>
-              <div className="form-group"><label>本地地址</label><input value={editingRule.local_host} onChange={e => setEditingRule({...editingRule, local_host: e.target.value})} /></div>
-              <div className="form-group"><label>本地端口</label><input type="number" value={editingRule.local_port} onChange={e => setEditingRule({...editingRule, local_port: +e.target.value})} /></div>
-              <div className="form-group"><label>远程地址</label><input value={editingRule.remote_host} onChange={e => setEditingRule({...editingRule, remote_host: e.target.value})} /></div>
-              <div className="form-group"><label>远程端口</label><input type="number" value={editingRule.remote_port} onChange={e => setEditingRule({...editingRule, remote_port: +e.target.value})} /></div>
+              <div className="form-group"><label className="wt-form-label">名称</label><input className="wt-form-input" value={editingRule.name} onChange={e => setEditingRule({...editingRule, name: e.target.value})} /></div>
+              <div className="form-group"><label className="wt-form-label">本地地址</label><input className="wt-form-input" value={editingRule.local_host} onChange={e => setEditingRule({...editingRule, local_host: e.target.value})} /></div>
+              <div className="form-group"><label className="wt-form-label">本地端口</label><input className="wt-form-input" type="number" value={editingRule.local_port} onChange={e => setEditingRule({...editingRule, local_port: +e.target.value})} /></div>
+              <div className="form-group"><label className="wt-form-label">远程地址</label><input className="wt-form-input" value={editingRule.remote_host} onChange={e => setEditingRule({...editingRule, remote_host: e.target.value})} /></div>
+              <div className="form-group"><label className="wt-form-label">远程端口</label><input className="wt-form-input" type="number" value={editingRule.remote_port} onChange={e => setEditingRule({...editingRule, remote_port: +e.target.value})} /></div>
             </div>
             <div className="modal-actions">
-              <button className="btn btn-secondary" onClick={() => { setEditingRule(null); setIsNewRule(false); }}>取消</button>
-              <button className="btn btn-primary" onClick={handleSaveRule}>保存</button>
+              <button className="wt-btn wt-btn--secondary" onClick={() => { setEditingRule(null); setIsNewRule(false); }}>取消</button>
+              <button className="wt-btn wt-btn--primary" onClick={handleSaveRule}>保存</button>
+            </div>
             </div>
           </div>
         </div>
@@ -381,21 +378,22 @@ export default function TabSshForward() {
 
       {/* 删除确认弹窗 — 不可逆操作必须确认 */}
       {confirmState && (
-        <div className="modal-overlay" onClick={() => setConfirmState(null)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
-            <h3>确认删除</h3>
+        <div className="wt-modal-overlay" onClick={() => setConfirmState(null)}>
+          <div className="wt-modal" onClick={e => e.stopPropagation()}>
+            <div className="wt-modal-header"><h3>确认删除</h3></div><div className="wt-modal-body">
             <p style={{ color: "var(--text-secondary)", margin: "12px 0 4px" }}>{confirmState.message}</p>
             <p style={{ color: "var(--error-text)", margin: "0 0 8px" }}>此操作不可撤销</p>
             <div className="modal-actions">
-              <button className="btn btn-secondary" onClick={() => setConfirmState(null)}>取消</button>
+              <button className="wt-btn wt-btn--secondary" onClick={() => setConfirmState(null)}>取消</button>
               <button
-                className="btn btn-danger"
+                className="wt-btn wt-btn--danger"
                 onClick={() => {
                   const act = confirmState.onConfirm;
                   setConfirmState(null);
                   act();
                 }}
               >确认删除</button>
+            </div>
             </div>
           </div>
         </div>

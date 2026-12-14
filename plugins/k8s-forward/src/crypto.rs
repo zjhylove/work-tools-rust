@@ -85,7 +85,10 @@ mod tests {
         let legacy_enc = crypto::encrypt_with_seed(LEGACY, "ssh-pw").unwrap();
         let migrated = migrate_with_seed(MASTER, &legacy_enc).unwrap();
         assert_ne!(migrated, legacy_enc);
-        assert_eq!(crypto::decrypt_with_seed(MASTER, &migrated).unwrap(), "ssh-pw");
+        assert_eq!(
+            crypto::decrypt_with_seed(MASTER, &migrated).unwrap(),
+            "ssh-pw"
+        );
     }
 
     #[test]

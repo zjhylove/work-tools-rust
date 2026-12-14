@@ -3,6 +3,7 @@ use anyhow::{anyhow, Result};
 use reqwest::redirect::Policy;
 use reqwest::{cookie::Jar, Client};
 use std::sync::Arc;
+use std::time::Duration;
 
 pub struct KuboardClient {
     client: Client,
@@ -19,8 +20,12 @@ impl KuboardClient {
         let client = Client::builder()
             .cookie_provider(cookie_jar)
             .redirect(Policy::none())
+            // 整体超时上限：插件 handle_call 全局串行 + 宿主 30s 调用上限，
+            // Kuboard 单请求卡死会拖垮全部插件功能（SSH 列表/转发等一起排队超时）
+            .timeout(Duration::from_secs(25))
+            .connect_timeout(Duration::from_secs(10))
             .build()
-            .unwrap_or_else(|_| Client::new());
+            .expect("reqwest Client 构建失败（TLS 后端初始化异常）");
         Self {
             client,
             base_url: base_url.trim_end_matches('/').to_string(),
@@ -281,63 +286,106 @@ impl KuboardClient {
         Ok(namespaces)
     }
 
-    pub async fn list_pods(&self, cluster: &str, namespace: &str) -> Result<Vec<PodInfo>> {
-        let path = format!("/k8s-api/{}/api/v1/namespaces/{}/pods", cluster, namespace);
+    /// 列出命名空间下的 Service（含 ClusterIP / NodePort 端口信息）
+    pub async fn list_services(&self, cluster: &str, namespace: &str) -> Result<Vec<ServiceInfo>> {
+        let path = format!(
+            "/k8s-api/{}/api/v1/namespaces/{}/services?limit=500",
+            cluster, namespace
+        );
         let resp = self.api_req(&path).send().await?;
         let status = resp.status();
         let text = resp.text().await?;
         let json: serde_json::Value = serde_json::from_str(&text).map_err(|_| {
             anyhow!(
-                "Pod 列表接口返回非 JSON 数据 (HTTP {}, body: {})",
+                "Service 列表接口返回非 JSON 数据 (HTTP {}, body: {})",
                 status.as_u16(),
                 &text[..text.len().min(500)]
             )
         })?;
 
-        let pods: Vec<PodInfo> = json["items"]
+        let services: Vec<ServiceInfo> = json["items"]
             .as_array()
             .unwrap_or(&vec![])
             .iter()
-            .map(|pod| {
-                let metadata = &pod["metadata"];
-                let spec = &pod["spec"];
-                let status = &pod["status"];
-                let name = metadata["name"].as_str().unwrap_or("").to_string();
-                let ip = status["podIP"].as_str().unwrap_or("").to_string();
-                let phase = status["phase"].as_str().unwrap_or("Unknown").to_string();
-
-                let containers: Vec<ContainerInfo> = spec["containers"]
+            .map(|svc| {
+                let name = svc["metadata"]["name"].as_str().unwrap_or("").to_string();
+                let service_type = svc["spec"]["type"]
+                    .as_str()
+                    .unwrap_or("ClusterIP")
+                    .to_string();
+                let cluster_ip = svc["spec"]["clusterIP"].as_str().unwrap_or("").to_string();
+                let ports: Vec<ServicePortInfo> = svc["spec"]["ports"]
                     .as_array()
                     .unwrap_or(&vec![])
                     .iter()
-                    .map(|c| {
-                        let ports: Vec<ContainerPort> = c["ports"]
-                            .as_array()
-                            .unwrap_or(&vec![])
-                            .iter()
-                            .map(|p| ContainerPort {
-                                name: p["name"].as_str().map(String::from),
-                                container_port: p["containerPort"].as_u64().unwrap_or(0) as u16,
-                                protocol: p["protocol"].as_str().unwrap_or("TCP").to_string(),
-                            })
-                            .collect();
-                        ContainerInfo {
-                            name: c["name"].as_str().unwrap_or("").to_string(),
-                            ports,
-                        }
+                    .map(|p| ServicePortInfo {
+                        name: p["name"].as_str().map(String::from),
+                        port: p["port"].as_u64().unwrap_or(0) as u16,
+                        // targetPort 可能是命名端口（字符串），统一兜底 0
+                        target_port: p["targetPort"].as_u64().unwrap_or(0) as u16,
+                        node_port: p["nodePort"].as_u64().map(|v| v as u16),
+                        protocol: p["protocol"].as_str().unwrap_or("TCP").to_string(),
                     })
                     .collect();
-
-                PodInfo {
+                ServiceInfo {
                     name,
-                    ip,
-                    status: phase,
-                    containers,
+                    service_type,
+                    cluster_ip,
+                    ports,
                 }
             })
             .collect();
 
-        Ok(pods)
+        Ok(services)
+    }
+
+    /// 列出集群节点（内部 IP），用于服务转发的目标节点选择
+    pub async fn list_nodes(&self, cluster: &str) -> Result<Vec<NodeInfo>> {
+        let path = format!("/k8s-api/{}/api/v1/nodes?limit=500", cluster);
+        let resp = self.api_req(&path).send().await?;
+        let status = resp.status();
+        let text = resp.text().await?;
+        let json: serde_json::Value = serde_json::from_str(&text).map_err(|_| {
+            anyhow!(
+                "节点列表接口返回非 JSON 数据 (HTTP {}, body: {})",
+                status.as_u16(),
+                &text[..text.len().min(500)]
+            )
+        })?;
+
+        let nodes: Vec<NodeInfo> = json["items"]
+            .as_array()
+            .unwrap_or(&vec![])
+            .iter()
+            .filter_map(|n| {
+                let name = n["metadata"]["name"].as_str().unwrap_or("").to_string();
+                let ip = n["status"]["addresses"]
+                    .as_array()
+                    .unwrap_or(&vec![])
+                    .iter()
+                    .find(|a| a["type"].as_str() == Some("InternalIP"))
+                    .and_then(|a| a["address"].as_str())
+                    .unwrap_or("")
+                    .to_string();
+                if ip.is_empty() {
+                    return None;
+                }
+                // NotReady 节点的 NodePort 大概率不可达：前置过滤，避免静默死转发
+                let ready = n["status"]["conditions"]
+                    .as_array()
+                    .unwrap_or(&vec![])
+                    .iter()
+                    .any(|c| {
+                        c["type"].as_str() == Some("Ready") && c["status"].as_str() == Some("True")
+                    });
+                if !ready {
+                    return None;
+                }
+                Some(NodeInfo { name, ip })
+            })
+            .collect();
+
+        Ok(nodes)
     }
 }
 

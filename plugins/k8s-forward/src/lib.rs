@@ -18,8 +18,8 @@
 //!
 //! ## 数据流
 //! ```
-//! kuboard_login → list_clusters → list_namespaces → list_pods
-//!   → ssh_connect → forward_pod (创建 SSH 隧道)
+//! kuboard_login → list_clusters → list_namespaces → list_services/list_nodes
+//!   → ssh_connect → forward_service (创建 SSH 隧道到节点 NodePort)
 //!   → proxy_start (启动 HTTP 代理)
 //!   → 浏览器访问代理端口 → 流量转发到 K8s Pod
 //! ```
@@ -117,6 +117,7 @@ impl K8sForwardPlugin {
                 continue;
             }
             match ssh.add_forward(
+                &rule.id,
                 &rule.local_host,
                 &rule.remote_host,
                 rule.remote_port,
@@ -159,6 +160,11 @@ impl K8sForwardPlugin {
 
         let mut data = self.load_data()?;
         let restored = self.restore_forwards(ssh, connection_id, &mut data);
+        // restore 可能给 local_port=0 的规则回填自动分配端口，需落盘
+        if restored > 0 {
+            data.ssh = None;
+            self.save_data(&data)?;
+        }
 
         Ok(
             json!({"success": true, "message": format!("SSH 连接成功，已恢复 {} 条转发规则", restored)}),
@@ -428,37 +434,52 @@ impl K8sForwardPlugin {
 
     // ── K8s Pod 转发 ──
 
-    /// 转发 K8s Pod 的端口到本地
+    /// 按服务转发（NodePort 模式）
     ///
-    /// 流程：
-    /// 1. 通过 Kuboard 获取 Pod 的 IP
-    /// 2. 通过 SSH 创建到 Pod IP 的隧道
-    /// 3. 在 HTTP 代理中注册域名映射
-    fn handle_forward_pod(&self, params: &Value) -> Result<Value> {
+    /// 目标为节点 IP + NodePort：kube-proxy 自动路由到存活 Pod，
+    /// 节点缩容/重部署不影响转发，本地端口固定不变。
+    fn handle_forward_service(&self, params: &Value) -> Result<Value> {
         let connection_id = get_str(params, "ssh_connection_id")?;
         let cluster = get_str(params, "cluster")?;
         let namespace = get_str(params, "namespace")?;
-        let pod_name = get_str(params, "pod_name")?;
-        let container_name = get_str(params, "container_name")?;
-        let container_port = params
-            .get("container_port")
+        let service_name = get_str(params, "service_name")?;
+        let node_ip = get_str(params, "node_ip")?;
+        let service_port = params
+            .get("service_port")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as u16;
+        let requested_local_port = params
+            .get("local_port")
             .and_then(|v| v.as_u64())
             .unwrap_or(0) as u16;
 
-        // 获取 Pod IP
+        // 回查 Service 确认 NodePort 存在
         let kuboard = self.kuboard.lock();
-        let pods = if let Some(ref client) = *kuboard {
+        let services = if let Some(ref client) = *kuboard {
             self.runtime
-                .block_on(client.list_pods(cluster, namespace))?
+                .block_on(client.list_services(cluster, namespace))?
         } else {
             return Err(anyhow::anyhow!("请先登录 Kuboard"));
         };
-        let pod = pods
+        let svc = services
             .iter()
-            .find(|p| p.name == pod_name)
-            .ok_or_else(|| anyhow::anyhow!("Pod 未找到"))?;
+            .find(|s| s.name == service_name)
+            .ok_or_else(|| anyhow::anyhow!("服务未找到: {}", service_name))?;
+        let port_entry = svc
+            .ports
+            .iter()
+            .find(|p| p.port == service_port)
+            .ok_or_else(|| anyhow::anyhow!("服务端口未找到: {}", service_port))?;
+        let node_port = port_entry.node_port.ok_or_else(|| {
+            anyhow::anyhow!(
+                "服务 {}/{}（type={}）未配置 NodePort，请在集群侧将 Service 类型改为 NodePort 后重试",
+                service_name,
+                service_port,
+                svc.service_type
+            )
+        })?;
 
-        // 创建 SSH 隧道
+        // 创建 SSH 隧道（目标 = 节点 IP + NodePort）
         let mut connections = self.ssh_connections.lock();
         let ssh = connections
             .get_mut(connection_id)
@@ -466,36 +487,44 @@ impl K8sForwardPlugin {
         if !ssh.is_connected() {
             return Err(anyhow::anyhow!("SSH 未连接，请先连接所选的 SSH 服务器"));
         }
-        let local_port = ssh.add_forward("127.0.0.1", &pod.ip, container_port, 0, connection_id)?;
+        let rule_id = uuid::Uuid::new_v4().to_string();
+        let local_port = ssh.add_forward(
+            &rule_id,
+            "127.0.0.1",
+            node_ip,
+            node_port,
+            requested_local_port,
+            connection_id,
+        )?;
 
         // 注册到 HTTP 代理
-        let domain = pod_name.to_string();
-        let addr = format!("{}:{}", pod.ip, container_port);
-        let rule_id = uuid::Uuid::new_v4().to_string();
-
         if let Some(ref p) = *self.proxy.lock() {
             p.register(
-                &domain,
+                service_name,
                 &format!("127.0.0.1:{}", local_port),
                 &rule_id,
                 false,
             );
-            p.register(&addr, &format!("127.0.0.1:{}", local_port), &rule_id, true);
+            p.register(
+                &format!("{}:{}", node_ip, node_port),
+                &format!("127.0.0.1:{}", local_port),
+                &rule_id,
+                true,
+            );
         }
 
         // 保存规则
         let rule = ForwardRule {
             id: rule_id,
-            name: format!("{}/{}:{}", pod_name, container_name, container_port),
+            name: format!("{}/{}", service_name, node_port),
             local_host: "127.0.0.1".to_string(),
             local_port,
-            remote_host: pod.ip.clone(),
-            remote_port: container_port,
+            remote_host: node_ip.to_string(),
+            remote_port: node_port,
             rule_type: RuleType::K8s,
             cluster: Some(cluster.to_string()),
             namespace: Some(namespace.to_string()),
-            pod_name: Some(pod_name.to_string()),
-            container_name: Some(container_name.to_string()),
+            service_name: Some(service_name.to_string()),
             ssh_connection_id: connection_id.to_string(),
         };
 
@@ -504,9 +533,7 @@ impl K8sForwardPlugin {
         data.ssh = None;
         self.save_data(&data)?;
 
-        Ok(
-            json!({"rule": rule, "proxy_mapping": {"domain": addr, "target": format!("127.0.0.1:{}", local_port)}}),
-        )
+        Ok(json!({"rule": rule, "local_port": local_port}))
     }
 
     // ── HTTP 代理 ──
@@ -514,13 +541,13 @@ impl K8sForwardPlugin {
     /// 启动 HTTP 反向代理
     /// 将所有已注册的 K8s 转发规则注册到代理中
     fn handle_proxy_start(&self, params: &Value) -> Result<Value> {
-        let port = params.get("port").and_then(|v| v.as_u64()).unwrap_or(80) as u16;
+        let port = params.get("port").and_then(|v| v.as_u64()).unwrap_or(8080) as u16;
         let mut proxy = HttpProxySvc::new(port);
 
-        let data = self.load_data()?;
+        let mut data = self.load_data()?;
         for rule in &data.forward_rules {
             if rule.rule_type == RuleType::K8s {
-                let domain = rule.pod_name.as_deref().unwrap_or("");
+                let domain = rule.service_name.as_deref().unwrap_or("");
                 let addr = format!("{}:{}", rule.remote_host, rule.remote_port);
                 proxy.register(
                     domain,
@@ -539,6 +566,13 @@ impl K8sForwardPlugin {
 
         self.runtime.block_on(proxy.start())?;
         *self.proxy.lock() = Some(proxy);
+
+        // 持久化实际监听端口：proxy_status 读存储值，不回写会让升级用户（旧默认 80）
+        // 在状态行看到与实际监听不符的端口
+        if data.proxy.port != port {
+            data.proxy.port = port;
+            self.save_data(&data)?;
+        }
 
         Ok(json!({"success": true, "message": format!("代理已启动: 127.0.0.1:{}", port)}))
     }
@@ -560,12 +594,16 @@ impl K8sForwardPlugin {
 
     fn handle_add_forward_rule(&self, params: &Value) -> Result<Value> {
         let mut rule: ForwardRule = serde_json::from_value(params.clone())?;
+        if rule.id.is_empty() {
+            rule.id = uuid::Uuid::new_v4().to_string();
+        }
         let mut data = self.load_data()?;
 
         let mut connections = self.ssh_connections.lock();
         if let Some(ssh) = connections.get_mut(&rule.ssh_connection_id) {
             if ssh.is_connected() && rule.rule_type == RuleType::Manual {
                 let assigned = ssh.add_forward(
+                    &rule.id,
                     &rule.local_host,
                     &rule.remote_host,
                     rule.remote_port,
@@ -576,9 +614,6 @@ impl K8sForwardPlugin {
                     rule.local_port = assigned;
                 }
             }
-        }
-        if rule.id.is_empty() {
-            rule.id = uuid::Uuid::new_v4().to_string();
         }
 
         data.forward_rules.push(rule.clone());
@@ -596,6 +631,7 @@ impl K8sForwardPlugin {
                 let _ = ssh.remove_forward(rule.local_port);
                 if ssh.is_connected() {
                     let assigned = ssh.add_forward(
+                        &updated.id,
                         &updated.local_host,
                         &updated.remote_host,
                         updated.remote_port,
@@ -689,18 +725,53 @@ impl K8sForwardPlugin {
         }
     }
 
-    fn handle_list_pods(&self, params: &Value) -> Result<Value> {
+    fn handle_list_services(&self, params: &Value) -> Result<Value> {
         let cluster = get_str(params, "cluster")?;
         let namespace = get_str(params, "namespace")?;
         let kuboard = self.kuboard.lock();
         if let Some(ref client) = *kuboard {
-            let pods = self
+            let services = self
                 .runtime
-                .block_on(client.list_pods(cluster, namespace))?;
-            Ok(serde_json::to_value(pods)?)
+                .block_on(client.list_services(cluster, namespace))?;
+            Ok(serde_json::to_value(services)?)
         } else {
             Err(anyhow::anyhow!("请先登录 Kuboard"))
         }
+    }
+
+    fn handle_list_nodes(&self, params: &Value) -> Result<Value> {
+        let cluster = get_str(params, "cluster")?;
+        let kuboard = self.kuboard.lock();
+        if let Some(ref client) = *kuboard {
+            let nodes = self.runtime.block_on(client.list_nodes(cluster))?;
+            Ok(serde_json::to_value(nodes)?)
+        } else {
+            Err(anyhow::anyhow!("请先登录 Kuboard"))
+        }
+    }
+
+    /// 保存 K8s 页 UI 选择（集群/命名空间/节点/SSH 连接/本地端口），登录后自动恢复
+    fn handle_save_ui_state(&self, params: &Value) -> Result<Value> {
+        let mut data = self.load_data()?;
+        let ui = data.ui.get_or_insert_with(UiState::default);
+        if let Some(v) = params.get("cluster").and_then(|v| v.as_str()) {
+            ui.cluster = Some(v.to_string());
+        }
+        if let Some(v) = params.get("namespace").and_then(|v| v.as_str()) {
+            ui.namespace = Some(v.to_string());
+        }
+        if let Some(v) = params.get("node_ip").and_then(|v| v.as_str()) {
+            ui.node_ip = Some(v.to_string());
+        }
+        if let Some(v) = params.get("ssh_connection_id").and_then(|v| v.as_str()) {
+            ui.ssh_connection_id = Some(v.to_string());
+        }
+        if let Some(v) = params.get("local_port").and_then(|v| v.as_u64()) {
+            ui.local_port = Some(v as u16);
+        }
+        data.ssh = None;
+        self.save_data(&data)?;
+        Ok(json!({"success": true}))
     }
 
     // ── K8s 转发管理 ──
@@ -739,65 +810,6 @@ impl K8sForwardPlugin {
         Ok(json!({"rules": k8s_rules, "mappings": mappings}))
     }
 
-    fn handle_validate_k8s_forwards(&self) -> Result<Value> {
-        let kuboard_guard = self.kuboard.lock();
-        let client = kuboard_guard
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("Kuboard 未登录"))?;
-
-        let mut data = self.load_data()?;
-        let mut ns_map: std::collections::HashMap<(String, String), Vec<(usize, String)>> =
-            std::collections::HashMap::new();
-        for (i, r) in data.forward_rules.iter().enumerate() {
-            if r.rule_type != RuleType::K8s {
-                continue;
-            }
-            let cluster = r.cluster.clone().unwrap_or_default();
-            let namespace = r.namespace.clone().unwrap_or_default();
-            let pod_name = r.pod_name.clone().unwrap_or_default();
-            ns_map
-                .entry((cluster, namespace))
-                .or_default()
-                .push((i, pod_name));
-        }
-
-        let mut to_remove: Vec<usize> = Vec::new();
-        for ((cluster, namespace), entries) in &ns_map {
-            if cluster.is_empty() || namespace.is_empty() {
-                to_remove.extend(entries.iter().map(|(i, _)| *i));
-                continue;
-            }
-            if let Ok(pods) = self.runtime.block_on(client.list_pods(cluster, namespace)) {
-                for (idx, pod_name) in entries {
-                    let valid = pods
-                        .iter()
-                        .any(|p| p.name == *pod_name && p.status == "Running");
-                    if !valid {
-                        to_remove.push(*idx);
-                    }
-                }
-            }
-        }
-
-        to_remove.sort_unstable();
-        to_remove.dedup();
-        to_remove.reverse();
-        let mut connections = self.ssh_connections.lock();
-        let proxy_guard = self.proxy.lock();
-        for idx in &to_remove {
-            let rule = data.forward_rules.remove(*idx);
-            if let Some(ssh) = connections.get_mut(&rule.ssh_connection_id) {
-                let _ = ssh.remove_forward(rule.local_port);
-            }
-            if let Some(ref proxy) = *proxy_guard {
-                proxy.unregister_by_rule_id(&rule.id);
-            }
-        }
-        data.ssh = None;
-        self.save_data(&data)?;
-        Ok(json!({"removed": to_remove.len()}))
-    }
-
     // ── 代理状态 ──
 
     fn handle_proxy_status(&self) -> Result<Value> {
@@ -834,14 +846,14 @@ impl K8sForwardPlugin {
         let rule_id = get_str(params, "rule_id")?;
         let domain = get_str(params, "domain")?;
 
-        // 持久化：更新转发规则中的 pod_name
+        // 持久化：更新转发规则中的服务名
         let mut data = self.load_data()?;
         let rule = data
             .forward_rules
             .iter_mut()
             .find(|r| r.id == rule_id && r.rule_type == RuleType::K8s)
             .ok_or_else(|| anyhow::anyhow!("未找到对应的 K8s 转发规则"))?;
-        rule.pod_name = Some(domain.to_string());
+        rule.service_name = Some(domain.to_string());
         let local_port = rule.local_port;
         self.save_data(&data)?;
 
@@ -984,11 +996,12 @@ impl Plugin for K8sForwardPlugin {
             "kuboard_status" => dispatch!(self.handle_kuboard_status()),
             "list_clusters" => dispatch!(self.handle_list_clusters()),
             "list_namespaces" => dispatch!(self.handle_list_namespaces(&params)),
-            "list_pods" => dispatch!(self.handle_list_pods(&params)),
-            "forward_pod" => dispatch!(self.handle_forward_pod(&params)),
+            "list_services" => dispatch!(self.handle_list_services(&params)),
+            "list_nodes" => dispatch!(self.handle_list_nodes(&params)),
+            "save_ui_state" => dispatch!(self.handle_save_ui_state(&params)),
+            "forward_service" => dispatch!(self.handle_forward_service(&params)),
             "unforward_pod" => dispatch!(self.handle_unforward_pod(&params)),
             "list_k8s_forwards" => dispatch!(self.handle_list_k8s_forwards()),
-            "validate_k8s_forwards" => dispatch!(self.handle_validate_k8s_forwards()),
             "proxy_start" => dispatch!(self.handle_proxy_start(&params)),
             "proxy_stop" => dispatch!(self.handle_proxy_stop()),
             "proxy_status" => dispatch!(self.handle_proxy_status()),

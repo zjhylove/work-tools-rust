@@ -1,18 +1,18 @@
 # K8s IP 转发（k8s-forward）
 
-> 通过 Kuboard 发现 K8s Pod，使用 SSH 隧道 + HTTP 代理将本地流量转发到远程集群 Pod。
+> 通过 Kuboard 发现 K8s Service，使用 SSH 隧道 + HTTP 代理将本地流量转发到集群节点 NodePort。
 
 ## 功能特性
 
 - SSH 端口转发：手动创建 SSH 隧道，将远程主机端口映射到本地
-- Kuboard 集成：登录 Kuboard，浏览集群、命名空间、Pod 列表
-- K8s Pod 转发：一键将 Pod 端口转发到本地，自动创建 SSH 隧道
-- HTTP 反向代理：本地 HTTP 代理服务器，通过域名映射将请求转发到对应 Pod
+- Kuboard 集成：登录 Kuboard，浏览集群、命名空间、Service 与节点列表
+- K8s 服务转发：一键将 Service 端口转发到本地（SSH 隧道到节点 NodePort），自动创建代理映射
+- HTTP 反向代理：本地 HTTP 代理服务器，通过域名映射将请求转发到对应服务
 - 转发规则管理：增删改查、导入导出（JSON 文件）
 - 凭据加密存储：SSH 密码和 Kuboard 密码使用 AES 加密
 - MFA 双因子认证：支持 Kuboard 的 MFA 验证
 - 自动恢复转发规则：SSH 重连后自动恢复之前保存的转发
-- 转发规则验证：检查已保存的 K8s 转发规则对应的 Pod 是否仍然存在
+- UI 状态记忆：记住上次选择的集群/命名空间/节点/SSH 连接/本地端口
 
 ## 使用方法
 
@@ -31,16 +31,16 @@
 
 1. 填写 Kuboard 地址、用户名和密码，点击「登录」
 2. 如果启用了 MFA，输入验证码完成二次验证
-3. 选择集群和命名空间，加载 Pod 列表
-4. 在 Pod 列表中点击「转发」，自动创建 SSH 隧道和代理映射
-5. 已转发的 Pod 显示在「已转发列表」中，可编辑或取消
+3. 选择集群和命名空间，加载 Service 列表与节点列表
+4. 在 Service 列表中点击「转发」，自动创建 SSH 隧道（到节点 NodePort）和代理映射
+5. 已转发的服务显示在「已转发列表」中，可编辑或取消
 
 **HTTP 代理**：
 
-1. 设置代理端口（默认 80），点击「启动」
-2. 启动后显示代理映射表（Pod 名称 -> 本地端口）
-3. 可编辑 Pod 地址映射
-4. 浏览器配置代理后通过 Pod 名称或 Pod 地址访问 K8s 服务
+1. 设置代理端口（默认 8080），点击「启动」
+2. 启动后显示代理映射表（服务名 -> 本地端口）
+3. 可编辑服务地址映射（节点地址）
+4. 浏览器配置代理后通过服务名或服务地址访问 K8s 服务
 
 ### 配置项
 
@@ -49,7 +49,7 @@
 | SSH 主机地址 | SSH 跳板机 IP | -- |
 | SSH 端口 | SSH 端口 | 22 |
 | Kuboard 地址 | Kuboard 管理界面 URL | -- |
-| HTTP 代理端口 | 本地反向代理监听端口 | 80 |
+| HTTP 代理端口 | 本地反向代理监听端口 | 8080 |
 
 ## 技术实现
 
@@ -63,7 +63,7 @@
 src/
 ├── lib.rs              # 插件主入口，handle_call 27 个方法分发
 ├── crypto.rs           # AES 密码加密/解密
-├── models.rs           # 数据模型（ForwardRule, ProxyMapping, PodInfo 等）
+├── models.rs           # 数据模型（ForwardRule, ProxyMapping, ServiceInfo, NodeInfo 等）
 ├── ssh_service.rs      # SSH 连接管理 + 端口转发（ssh2 crate）
 ├── kuboard_client.rs   # Kuboard API 客户端（reqwest + cookie）
 └── http_proxy.rs       # HTTP 反向代理服务器（hyper）
@@ -82,16 +82,17 @@ src/
 | `kuboard_status` | -- | `KuboardStatus` | 查询 Kuboard 登录状态 |
 | `list_clusters` | -- | `Vec<String>` | 获取 K8s 集群列表 |
 | `list_namespaces` | `{ cluster }` | `Vec<String>` | 获取命名空间列表 |
-| `list_pods` | `{ cluster, namespace }` | `Vec<PodInfo>` | 获取 Pod 列表（含容器和端口信息） |
-| `forward_pod` | `{ cluster, namespace, pod_name, container_name, container_port }` | `{ rule, proxy_mapping }` | 转发 Pod 端口（SSH 隧道 + 代理注册） |
-| `unforward_pod` | `{ rule_id }` | `{ success }` | 取消 Pod 转发 |
+| `list_services` | `{ cluster, namespace }` | `Vec<ServiceInfo>` | 获取 Service 列表（含 ClusterIP / NodePort 端口） |
+| `list_nodes` | `{ cluster }` | `Vec<NodeInfo>` | 获取集群节点内部 IP 列表 |
+| `forward_service` | `{ cluster, namespace, service_name, service_port, node_ip, ssh_connection_id, local_port }` | `{ rule, local_port }` | 转发服务端口（SSH 隧道到节点 NodePort + 代理注册） |
+| `unforward_pod` | `{ rule_id }` | `{ success }` | 取消服务转发（历史方法名，保留兼容） |
 | `list_k8s_forwards` | -- | `K8sForwardInfo` | 获取 K8s 转发规则和代理映射 |
-| `validate_k8s_forwards` | -- | `{ removed }` | 验证转发规则有效性，移除失效规则 |
+| `save_ui_state` | UI 选择状态 patch | `{ success }` | 记住上次选择（集群/命名空间/节点/SSH 连接/本地端口） |
 | `proxy_start` | `{ port }` | `{ success, message }` | 启动 HTTP 反向代理 |
 | `proxy_stop` | -- | `{ success }` | 停止 HTTP 反向代理 |
 | `proxy_status` | -- | `ProxyStatus` | 查询代理运行状态 |
 | `list_proxy_mappings` | -- | `Vec<ProxyMapping>` | 获取代理映射表 |
-| `update_proxy_mapping` | `{ rule_id, domain }` | `ProxyMapping` | 更新代理映射的 Pod 地址 |
+| `update_proxy_mapping` | `{ rule_id, domain }` | `ProxyMapping` | 更新代理映射的服务地址 |
 | `list_forward_rules` | -- | `Vec<ForwardRule>` | 获取所有转发规则 |
 | `add_forward_rule` | `ForwardRule` | `ForwardRule` | 添加手动转发规则 |
 | `update_forward_rule` | `ForwardRule` | `ForwardRule` | 更新转发规则 |
@@ -107,7 +108,7 @@ src/
 用户浏览器
   -> HTTP 代理 (本地端口, hyper)
   -> SSH 隧道 (SSH 跳板机, ssh2)
-  -> K8s Pod (远程集群)
+  -> K8s 节点 NodePort (远程集群)
 ```
 
 - `SshService`：基于 ssh2 crate 的 SSH 连接管理，每条转发规则一个独立线程，非阻塞 I/O 轮询实现多连接复用
@@ -137,7 +138,7 @@ src/
 
 - `App` -- 主组件，三个标签页切换
 - `TabSshForward` -- SSH 端口转发标签页（连接配置 + 转发规则表格）
-- `TabK8sForward` -- K8s 服务转发标签页（Kuboard 登录 + 集群/命名空间选择 + Pod 列表 + 已转发列表）
+- `TabK8sForward` -- K8s 服务转发标签页（Kuboard 登录 + 集群/命名空间选择 + Service/节点列表 + 已转发列表）
 - `TabHttpProxy` -- HTTP 代理标签页（代理启停 + 映射表）
 
 **pluginAPI.call 调用列表**：
@@ -149,9 +150,9 @@ src/
 | `import_rules` / `export_rules` | TabSshForward | 规则导入导出 |
 | `get_config` | TabSshForward, TabK8sForward | 加载保存的连接配置 |
 | `kuboard_login` / `kuboard_mfa` / `kuboard_logout` / `kuboard_status` | TabK8sForward | Kuboard 会话管理 |
-| `list_clusters` / `list_namespaces` / `list_pods` | TabK8sForward | K8s 资源浏览 |
-| `forward_pod` / `unforward_pod` | TabK8sForward | Pod 转发管理 |
-| `list_k8s_forwards` / `validate_k8s_forwards` | TabK8sForward | 转发状态和验证 |
+| `list_clusters` / `list_namespaces` / `list_services` / `list_nodes` | TabK8sForward | K8s 资源浏览 |
+| `forward_service` / `unforward_pod` | TabK8sForward | 服务转发管理 |
+| `list_k8s_forwards` / `save_ui_state` | TabK8sForward | 转发状态和 UI 状态记忆 |
 | `update_proxy_mapping` | TabK8sForward, TabHttpProxy | 更新代理映射 |
 | `proxy_start` / `proxy_stop` / `proxy_status` | TabHttpProxy | 代理服务器管理 |
 | `list_proxy_mappings` | TabHttpProxy | 获取代理映射表 |

@@ -28,8 +28,7 @@ export interface ForwardRule {
   ssh_connection_id: string;
   cluster?: string;
   namespace?: string;
-  pod_name?: string;
-  container_name?: string;
+  service_name?: string;
 }
 
 export interface ProxyMapping {
@@ -69,22 +68,24 @@ export interface ProxyStatus {
   mapping_count: number;
 }
 
-export interface PodInfo {
+export interface ServicePort {
+  name?: string;
+  port: number;
+  target_port: number;
+  node_port?: number;
+  protocol: string;
+}
+
+export interface ServiceInfo {
+  name: string;
+  service_type: string;
+  cluster_ip: string;
+  ports: ServicePort[];
+}
+
+export interface NodeInfo {
   name: string;
   ip: string;
-  status: string;
-  containers: ContainerInfo[];
-}
-
-export interface ContainerInfo {
-  name: string;
-  ports: ContainerPort[];
-}
-
-export interface ContainerPort {
-  name?: string;
-  container_port: number;
-  protocol: string;
 }
 
 export interface LoginResult {

@@ -15,10 +15,9 @@ interface MappingGroup {
 }
 
 export default function TabHttpProxy() {
-  const [status, setStatus] = useState<ProxyStatus>({ running: false, port: 80, mapping_count: 0 });
+  const [status, setStatus] = useState<ProxyStatus>({ running: false, port: 8080, mapping_count: 0 });
   const [mappings, setMappings] = useState<ProxyMapping[]>([]);
-  const [port, setPort] = useState(80);
-  const [editing, setEditing] = useState<{ rule_id: string; domain: string; target: string } | null>(null);
+  const [port, setPort] = useState(8080);
 
   const call = useCallback(async (method: string, params?: unknown) => {
     return await window.pluginAPI.call(PLUGIN_ID, method, (params ?? {}) as Record<string, unknown>);
@@ -54,22 +53,7 @@ export default function TabHttpProxy() {
     refresh();
   };
 
-  const handleUpdate = async () => {
-    if (!editing) return;
-    try {
-      await call("update_proxy_mapping", { rule_id: editing.rule_id, domain: editing.domain });
-      window.WorkTools.toast.success("Pod地址已更新");
-      setEditing(null);
-      refresh();
-    } catch (e: unknown) { window.WorkTools.toast.error(`更新失败: ${e}`); }
-  };
-
-  const clearPortError = () => {
-    const portInput = document.querySelector(".proxy-port-input") as HTMLInputElement;
-    if (portInput) window.WorkTools.FieldError.clear(portInput);
-  };
-
-  // 按 rule_id 分组：每个转发有一条 pod 名（别名）和一条 pod 地址
+  // 按 rule_id 分组：每个转发有一条服务名（别名）和一条服务地址
   const groups = mappings.reduce<Record<string, MappingGroup>>((acc, m) => {
     if (!acc[m.rule_id]) {
       acc[m.rule_id] = { name: "", addr: "", target: m.target, rule_id: m.rule_id };
@@ -88,17 +72,20 @@ export default function TabHttpProxy() {
         <div className="card-header">HTTP 代理服务器</div>
         <div className="form-row">
           <div className="form-group">
-            <label>代理端口</label>
-            <input className="proxy-port-input" type="number" value={port} onChange={e => { setPort(+e.target.value); clearPortError(); }} disabled={status.running} style={{width:80}} />
+            <label className="wt-form-label">代理端口</label>
+            <input className="proxy-port-input wt-form-input" type="number" value={port} onChange={e => { const el = document.querySelector(".proxy-port-input") as HTMLElement | null; if (el) window.WorkTools?.FieldError.clear(el); setPort(+e.target.value); }} disabled={status.running} style={{width:80}} />
           </div>
           {status.running
-            ? <button className="btn btn-danger" onClick={handleStop}>停止</button>
-            : <button className="btn btn-primary" onClick={handleStart}>启动</button>
+            ? <button className="wt-btn wt-btn--danger" onClick={handleStop}>停止</button>
+            : <button className="wt-btn wt-btn--primary" onClick={handleStart}>启动</button>
           }
         </div>
-        <div style={{marginTop:8}}>
+        <div className="hint-line">
           <span className={`status-dot ${status.running ? "online" : "offline"}`}></span>
           {status.running ? `运行中 → 127.0.0.1:${status.port} (${status.mapping_count} 条映射)` : "已停止"}
+        </div>
+        <div className="hint-line" style={{color:"var(--text-tertiary)"}}>
+          浏览器代理指向 127.0.0.1:端口 后，可通过 服务名 或 服务地址 直接访问转发的服务；域名在 K8s服务转发 页「已转发列表 → 编辑」修改
         </div>
       </div>
 
@@ -106,35 +93,19 @@ export default function TabHttpProxy() {
         <div className="card">
           <div className="card-header">代理映射表</div>
           <table>
-            <thead><tr><th>Pod名称</th><th>Pod地址</th><th>目标地址</th><th>操作</th></tr></thead>
+            <thead><tr><th>服务名</th><th>服务地址</th><th>目标地址</th><th>本地端口</th></tr></thead>
             <tbody>
               {Object.values(groups).map(g => (
                 <tr key={g.rule_id}>
                   <td><code>{g.name}</code></td>
-                  <td><code>{g.addr}</code></td>
+                  <td className="td-ellipsis" title={g.addr}><code>{g.addr}</code></td>
                   <td>{g.target}</td>
-                  <td>
-                    <button className="btn btn-secondary btn-sm" onClick={() => setEditing({ rule_id: g.rule_id, domain: g.addr, target: g.target })}>编辑</button>
-                  </td>
+                  <td><code>{g.target.split(":").pop()}</code></td>
                 </tr>
               ))}
-              {Object.keys(groups).length === 0 && <tr><td colSpan={4} style={{textAlign:"center",color:"var(--text-tertiary)",padding:20}}>暂无映射</td></tr>}
+              {Object.keys(groups).length === 0 && <tr><td colSpan={4} className="empty-cell">暂无映射（在 K8s服务转发 页创建转发后自动注册）</td></tr>}
             </tbody>
           </table>
-        </div>
-      )}
-
-      {editing && (
-        <div className="modal-overlay" onClick={() => setEditing(null)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
-            <h3>编辑 Pod 地址</h3>
-            <div className="form-group"><label>Pod地址</label><input value={editing.domain} onChange={e => setEditing({...editing, domain: e.target.value})} /></div>
-            <div style={{marginTop:8,fontSize:11,color:"var(--text-tertiary)"}}>目标: {editing.target}</div>
-            <div className="modal-actions">
-              <button className="btn btn-secondary" onClick={() => setEditing(null)}>取消</button>
-              <button className="btn btn-primary" onClick={handleUpdate}>保存</button>
-            </div>
-          </div>
         </div>
       )}
     </div>

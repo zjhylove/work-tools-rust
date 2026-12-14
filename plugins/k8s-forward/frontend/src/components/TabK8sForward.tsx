@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback } from "react";
-import type { KuboardStatus, PodInfo, K8sForwardInfo, ForwardRule, ProxyMapping, LoginResult, SshStatus } from "../types";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { useEscClose } from "../useEscClose";
+import type { KuboardStatus, ServiceInfo, NodeInfo, K8sForwardInfo, ForwardRule, ProxyMapping, LoginResult, SshStatus } from "../types";
 
 declare global {
   interface Window { WorkTools: { toast: { success(m:string):void; error(m:string):void; info(m:string):void; warning(m:string):void }; FieldError: { show(el:HTMLElement, m:string):void; clear(el:HTMLElement):void; clearAll(f:HTMLElement):void } } }
@@ -10,16 +11,26 @@ const PLUGIN_ID = "k8s-forward";
 export default function TabK8sForward() {
   const [kstatus, setKstatus] = useState<KuboardStatus>({ logged_in: false });
   const [mfaRequired, setMfaRequired] = useState(false);
-  const [loginForm, setLoginForm] = useState({ url: "http://10.73.64.28:8087", username: "", password: "" });
+  const [loginForm, setLoginForm] = useState({ url: "", username: "", password: "" });
   const [passcode, setPasscode] = useState("");
   const [clusters, setClusters] = useState<string[]>([]);
   const [selCluster, setSelCluster] = useState("");
   const [namespaces, setNamespaces] = useState<string[]>([]);
   const [selNs, setSelNs] = useState("");
-  const [pods, setPods] = useState<PodInfo[]>([]);
-  const [search, setSearch] = useState("");
+  const [services, setServices] = useState<ServiceInfo[]>([]);
+  const [svcSearch, setSvcSearch] = useState<string>("");
+  const [nodes, setNodes] = useState<NodeInfo[]>([]);
+  const [selNodeIp, setSelNodeIp] = useState<string>("");
+  const [forwarding, setForwarding] = useState(false);
+  const [localPortInput, setLocalPortInput] = useState<string>("");
+  const savedUiRef = useRef<{ cluster?: string; namespace?: string; node_ip?: string; ssh_connection_id?: string; local_port?: number } | null>(null);
+  const sshRestoredRef = useRef(false);
+  const saveUi = (patch: Record<string, unknown>) => {
+    savedUiRef.current = { ...(savedUiRef.current || {}), ...patch };
+    call("save_ui_state", patch).catch(() => {});
+  };
   const [forwards, setForwards] = useState<K8sForwardInfo>({ rules: [], mappings: [] });
-  const [editingForward, setEditingForward] = useState<{ rule_id: string; domain: string; local_port: number; pod_name: string; remote_host: string; remote_port: number; local_host: string } | null>(null);
+  const [editingForward, setEditingForward] = useState<{ rule_id: string; domain: string; local_port: number; rule: ForwardRule } | null>(null);
   const [sshStatus, setSshStatus] = useState<SshStatus>({ connected: false, status: "Disconnected" });
   const [sshConnections, setSshConnections] = useState<SshStatus[]>([]);
   const [selectedSshId, setSelectedSshId] = useState<string>("");
@@ -27,6 +38,10 @@ export default function TabK8sForward() {
   const call = useCallback(async (method: string, params?: unknown) => {
     return await window.pluginAPI.call(PLUGIN_ID, method, (params ?? {}) as Record<string, unknown>);
   }, []);
+  // 请求序号守卫：切命名空间后先前命名空间的慢响应不得覆盖当前列表
+  const servicesReq = useRef(0);
+  const namespacesReq = useRef(0);
+  const nodesReq = useRef(0);
 
   const loadStatus = async () => { setKstatus(await call("kuboard_status") as KuboardStatus); };
   const loadForwards = async () => { setForwards(await call("list_k8s_forwards") as K8sForwardInfo); };
@@ -41,12 +56,6 @@ export default function TabK8sForward() {
       setSshConnections(list);
     } catch { /* ignore */ }
   };
-  const validateForwards = async () => {
-    try {
-      const result = await call("validate_k8s_forwards") as { removed: number };
-      if (result.removed > 0) window.WorkTools.toast.info(`已清理 ${result.removed} 个无效转发`);
-    } catch { /* Kuboard 未登录时忽略 */ }
-  };
 
   useEffect(() => {
     const init = async () => {
@@ -55,11 +64,13 @@ export default function TabK8sForward() {
         const kb = cfg.kuboard as Record<string, unknown> | undefined;
         if (kb) {
           setLoginForm({
-            url: (kb.url as string) || "http://10.73.64.28:8087",
+            url: (kb.url as string) || "",
             username: (kb.username as string) || "",
             password: (kb.password as string) || "",
           });
         }
+        if (cfg.ui) savedUiRef.current = cfg.ui as typeof savedUiRef.current;
+        if (savedUiRef.current?.local_port) setLocalPortInput(String(savedUiRef.current.local_port));
       } catch { /* ignore */ }
       const results = await Promise.allSettled([loadStatus(), loadForwards(), loadSshConnections()]);
       results.forEach((r, i) => { if (r.status === "rejected") console.warn(`init call ${i} failed:`, r.reason); });
@@ -74,6 +85,21 @@ export default function TabK8sForward() {
     return () => clearInterval(timer);
   }, [sshStatus.status]);
 
+  // 周期刷新 SSH 连接列表：连接/断开发生在 SSH端口转发 页，本页下拉需要看到最新状态
+  useEffect(() => {
+    const timer = setInterval(() => { loadSshConnections(); }, 5000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // 恢复上次使用的 SSH 连接（列表就绪且包含时应用一次；手动切换后不再自动改）
+  useEffect(() => {
+    if (sshRestoredRef.current) return;
+    const want = savedUiRef.current?.ssh_connection_id;
+    if (!want) return;
+    const hit = sshConnections.find(c => c.connection_id === want && c.connected);
+    if (hit) { setSelectedSshId(want); sshRestoredRef.current = true; }
+  }, [sshConnections]);
+
   const handleLogin = async () => {
     const urlInput = document.querySelector(".kuboard-url-input") as HTMLInputElement;
     if (!loginForm.url.trim()) {
@@ -86,7 +112,6 @@ export default function TabK8sForward() {
       else if (r.success) {
         window.WorkTools.toast.success("登录成功");
         await Promise.allSettled([loadStatus(), loadClusters()]);
-        await validateForwards();
         loadForwards();
       }
       else { window.WorkTools.toast.error(r.message || "登录失败"); }
@@ -99,7 +124,6 @@ export default function TabK8sForward() {
       setMfaRequired(false); setPasscode("");
       window.WorkTools.toast.success("登录成功");
       await Promise.allSettled([loadStatus(), loadClusters()]);
-      await validateForwards();
       loadForwards();
     } catch (e: unknown) { window.WorkTools.toast.error(`MFA 验证失败: ${e}`); }
   };
@@ -107,42 +131,56 @@ export default function TabK8sForward() {
   const handleLogout = async () => {
     await call("kuboard_logout");
     setKstatus({ logged_in: false });
-    setClusters([]); setNamespaces([]); setPods([]);
+    setClusters([]); setNamespaces([]); setServices([]);
   };
 
   const loadClusters = async () => {
     try {
       const c = await call("list_clusters") as string[];
       setClusters(c);
-      if (c.length > 0) { setSelCluster(c[0]); loadNamespaces(c[0]); }
+      if (c.length > 0) {
+        const want = savedUiRef.current?.cluster;
+        const pick = want && c.includes(want) ? want : c[0];
+        setSelCluster(pick); loadNamespaces(pick); loadNodes(pick); saveUi({ cluster: pick });
+      }
     } catch (e: unknown) { window.WorkTools.toast.error(`获取集群失败: ${e}`); }
   };
 
   const loadNamespaces = async (cluster: string) => {
+    const seq = ++namespacesReq.current;
     try {
       const ns = await call("list_namespaces", { cluster }) as string[];
+      if (seq !== namespacesReq.current) return; // 已有更新请求，丢弃过期响应
       setNamespaces(ns);
-      if (ns.length > 0) { setSelNs(ns[0]); loadPods(cluster, ns[0]); }
-    } catch (e: unknown) { window.WorkTools.toast.error(`获取命名空间失败: ${e}`); }
+      if (ns.length > 0) {
+        const want = savedUiRef.current?.namespace;
+        const pick = want && ns.includes(want) ? want : ns[0];
+        setSelNs(pick); loadServices(cluster, pick);
+      }
+    } catch (e: unknown) { if (seq === namespacesReq.current) window.WorkTools.toast.error(`获取命名空间失败: ${e}`); }
   };
 
-  const loadPods = async (cluster: string, ns: string) => {
+  const loadServices = async (cluster: string, ns: string) => {
+    const seq = ++servicesReq.current;
     try {
-      const p = await call("list_pods", { cluster, namespace: ns }) as PodInfo[];
-      setPods(p);
-    } catch (e: unknown) { window.WorkTools.toast.error(`获取 Pod 失败: ${e}`); }
+      const s = await call("list_services", { cluster, namespace: ns }) as ServiceInfo[];
+      if (seq !== servicesReq.current) return; // 过期响应丢弃
+      setServices(s);
+    } catch (e: unknown) { if (seq === servicesReq.current) window.WorkTools.toast.error(`获取服务失败: ${e}`); }
   };
 
-  const handleForward = async (podName: string, containerName: string, containerPort: number) => {
-    if (!selectedSshId) {
-      window.WorkTools.toast.warning("请先选择一个 SSH 连接");
-      return;
-    }
+  const loadNodes = async (cluster: string) => {
+    const seq = ++nodesReq.current;
     try {
-      await call("forward_pod", { cluster: selCluster, namespace: selNs, pod_name: podName, container_name: containerName, container_port: containerPort, ssh_connection_id: selectedSshId });
-      window.WorkTools.toast.success(`已转发 ${podName}/${containerName}:${containerPort}`);
-      loadForwards();
-    } catch (e: unknown) { window.WorkTools.toast.error(`转发失败: ${e}`); }
+      const n = await call("list_nodes", { cluster }) as NodeInfo[];
+      if (seq !== nodesReq.current) return; // 已有更新请求，丢弃过期响应
+      setNodes(n);
+      const want = savedUiRef.current?.node_ip;
+      setSelNodeIp(prev => {
+        if (want && n.some(x => x.ip === want)) return want;
+        return n.some(x => x.ip === prev) ? prev : (n[0]?.ip || "");
+      });
+    } catch { /* 未登录等场景忽略 */ }
   };
 
   const handleUnforward = async (ruleId: string) => {
@@ -153,23 +191,29 @@ export default function TabK8sForward() {
     } catch (e: unknown) { window.WorkTools.toast.error(`取消失败: ${e}`); }
   };
 
+  const handleForwardService = async (serviceName: string, servicePort: number, nodePort?: number) => {
+    if (forwarding) return;
+    if (!selectedSshId) { window.WorkTools.toast.warning("请先选择一个已连接的 SSH 连接"); return; }
+    if (!selNodeIp) { window.WorkTools.toast.warning("请先选择转发节点"); return; }
+    if (!nodePort) { window.WorkTools.toast.warning("该服务端口未配置 NodePort，请在集群侧将 Service 类型改为 NodePort 后重试"); return; }
+    setForwarding(true);
+    try {
+      const r = await call("forward_service", {
+        cluster: selCluster, namespace: selNs, service_name: serviceName,
+        service_port: servicePort, node_ip: selNodeIp, ssh_connection_id: selectedSshId,
+        local_port: localPortInput ? Number(localPortInput) : undefined,
+      }) as { local_port: number };
+      window.WorkTools.toast.success(`已转发 ${serviceName} → ${selNodeIp}:${nodePort}，本地端口 ${r.local_port}（127.0.0.1:${r.local_port}）`);
+      loadForwards();
+    } catch (e: unknown) { window.WorkTools.toast.error(`转发失败: ${e}`); }
+    finally { setForwarding(false); }
+  };
+
   const handleUpdateForward = async () => {
     if (!editingForward) return;
     try {
       await call("update_proxy_mapping", { rule_id: editingForward.rule_id, domain: editingForward.domain });
-      await call("update_forward_rule", {
-        id: editingForward.rule_id,
-        name: editingForward.pod_name,
-        local_host: editingForward.local_host,
-        local_port: editingForward.local_port,
-        remote_host: editingForward.remote_host,
-        remote_port: editingForward.remote_port,
-        rule_type: "K8s",
-        pod_name: editingForward.pod_name,
-        container_name: "",
-        cluster: "",
-        namespace: "",
-      });
+      await call("update_forward_rule", { ...editingForward.rule, local_port: editingForward.local_port });
       window.WorkTools.toast.success("已更新");
       setEditingForward(null);
       loadForwards();
@@ -186,29 +230,44 @@ export default function TabK8sForward() {
     return conn?.connection_name || "-";
   };
 
-  const filteredPods = pods.filter(p => p.status === "Running" && p.name.toLowerCase().includes(search.toLowerCase()));
-
-  const isForwarded = (podName: string, containerName: string, port: number) =>
-    forwards.rules.some(r => r.pod_name === podName && r.container_name === containerName && r.remote_port === port);
-
-  const getForwardMapping = (podName: string, containerName: string, port: number) => {
-    const rule = forwards.rules.find(r => r.pod_name === podName && r.container_name === containerName && r.remote_port === port);
-    if (!rule) return null;
-    const mapping = forwards.mappings.find(m => m.rule_id === rule.id && m.editable);
-    return { rule, mapping };
+  // 复制到剪贴板：优先 Clipboard API，沙箱 iframe 内降级 execCommand
+  const copyText = async (text: string) => {
+    try { await navigator.clipboard.writeText(text); }
+    catch {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+        document.body.appendChild(ta); ta.select();
+        document.execCommand("copy"); ta.remove();
+      } catch { window.WorkTools.toast.info(`请手动复制：${text}`); return; }
+    }
+    window.WorkTools.toast.success(`已复制 ${text}`);
   };
+
+  // 跳转到 SSH端口转发 页
+  const gotoSshTab = () => {
+    const el = [...document.querySelectorAll(".tab")].find(b => b.textContent.trim() === "SSH端口转发") as HTMLElement | undefined;
+    if (el) el.click();
+  };
+  useEscClose(!!editingForward, () => setEditingForward(null));
+  const hasConnectedSsh = sshConnections.some(c => c.connected);
+
+  const filteredServices = services.filter(s => s.name.toLowerCase().includes(svcSearch.toLowerCase()));
+
+  const findServiceRule = (serviceName: string, nodePort?: number) =>
+    nodePort ? forwards.rules.find(r => r.service_name === serviceName && r.remote_port === nodePort) : undefined;
 
   return (
     <div>
       <div className="card">
         <div className="card-header">Kuboard 连接</div>
         <div className="form-row">
-          <div className="form-group"><label>Kuboard 地址</label><input className="kuboard-url-input" value={loginForm.url} onChange={e => { setLoginForm({...loginForm, url: e.target.value}); clearUrlError(); }} style={{minWidth:220}} /></div>
-          <div className="form-group"><label>用户名</label><input value={loginForm.username} onChange={e => setLoginForm({...loginForm, username: e.target.value})} /></div>
-          <div className="form-group"><label>密码</label><input type="password" value={loginForm.password} onChange={e => setLoginForm({...loginForm, password: e.target.value})} /></div>
+          <div className="form-group"><label className="wt-form-label">Kuboard 地址</label><input className="kuboard-url-input wt-form-input" value={loginForm.url} onChange={e => { setLoginForm({...loginForm, url: e.target.value}); clearUrlError(); }} style={{minWidth:220}} /></div>
+          <div className="form-group"><label className="wt-form-label">用户名</label><input className="wt-form-input" value={loginForm.username} onChange={e => setLoginForm({...loginForm, username: e.target.value})} /></div>
+          <div className="form-group"><label className="wt-form-label">密码</label><input className="wt-form-input" type="password" value={loginForm.password} onChange={e => setLoginForm({...loginForm, password: e.target.value})} /></div>
           {kstatus.logged_in
-            ? <button className="btn btn-danger" onClick={handleLogout}>登出</button>
-            : <button className="btn btn-primary" onClick={handleLogin}>登录</button>
+            ? <button className="wt-btn wt-btn--danger" onClick={handleLogout}>登出</button>
+            : <button className="wt-btn wt-btn--primary" onClick={handleLogin}>登录</button>
           }
         </div>
         <div style={{marginTop:8}}>
@@ -221,8 +280,8 @@ export default function TabK8sForward() {
         <div className="card card-warning">
           <div className="card-header">双因子认证</div>
           <div className="form-row">
-            <div className="form-group"><label>验证码</label><input value={passcode} onChange={e => setPasscode(e.target.value)} placeholder="6位验证码" maxLength={6} /></div>
-            <button className="btn btn-primary" onClick={handleMfa}>验证</button>
+            <div className="form-group"><label className="wt-form-label">验证码</label><input className="wt-form-input" value={passcode} onChange={e => setPasscode(e.target.value)} placeholder="6位验证码" maxLength={6} /></div>
+            <button className="wt-btn wt-btn--primary" onClick={handleMfa}>验证</button>
           </div>
         </div>
       )}
@@ -233,21 +292,21 @@ export default function TabK8sForward() {
             <div className="card-header">集群 & 命名空间</div>
             <div className="form-row">
               <div className="form-group">
-                <label>集群</label>
-                <select value={selCluster} onChange={e => { setSelCluster(e.target.value); loadNamespaces(e.target.value); }}>
+                <label className="wt-form-label">集群</label>
+                <select className="wt-form-input" value={selCluster} onChange={e => { setSelCluster(e.target.value); loadNamespaces(e.target.value); loadNodes(e.target.value); saveUi({ cluster: e.target.value }); }}>
                   {clusters.length === 0 && <option>-- 点击加载 --</option>}
                   {clusters.map(c => <option key={c} value={c}>{c}</option>)}
                 </select>
               </div>
               <div className="form-group">
-                <label>命名空间</label>
-                <select value={selNs} onChange={e => { setSelNs(e.target.value); loadPods(selCluster, e.target.value); }}>
+                <label className="wt-form-label">命名空间</label>
+                <select className="wt-form-input" value={selNs} onChange={e => { setSelNs(e.target.value); loadServices(selCluster, e.target.value); saveUi({ namespace: e.target.value }); }}>
                   {namespaces.length === 0 && <option>-- 选择集群后加载 --</option>}
                   {namespaces.map(n => <option key={n} value={n}>{n}</option>)}
                 </select>
               </div>
-              <button className="btn btn-primary btn-sm" onClick={loadClusters}>加载集群</button>
-              <button className="btn btn-secondary btn-sm" onClick={() => loadPods(selCluster, selNs)}>刷新 Pod</button>
+              <button className="wt-btn wt-btn--primary wt-btn--sm" onClick={loadClusters}>加载集群</button>
+              <button className="wt-btn wt-btn--secondary wt-btn--sm" onClick={() => loadServices(selCluster, selNs)}>刷新</button>
             </div>
           </div>
 
@@ -255,50 +314,80 @@ export default function TabK8sForward() {
             <div className="card-header">SSH 连接选择</div>
             <div className="form-row">
               <div className="form-group">
-                <label>通过 SSH 转发</label>
-                <select value={selectedSshId} onChange={e => setSelectedSshId(e.target.value)} onFocus={loadSshConnections}>
-                  <option value="">-- 选择 SSH 连接 --</option>
+                <label className="wt-form-label">通过 SSH 转发</label>
+                <select className="wt-form-input" value={selectedSshId} onChange={e => { setSelectedSshId(e.target.value); saveUi({ ssh_connection_id: e.target.value }); }} onFocus={loadSshConnections}>
+                  <option value="">
+                    {sshConnections.length === 0
+                      ? "-- 尚无 SSH 连接，请到「SSH端口转发」页添加 --"
+                      : hasConnectedSsh
+                        ? "-- 选择 SSH 连接 --"
+                        : "-- 无已连接的 SSH，请先连接 --"}
+                  </option>
                   {sshConnections.filter(c => c.connected).map(c => (
                     <option key={c.connection_id} value={c.connection_id}>{c.connection_name} ({c.host}:{c.port})</option>
                   ))}
                 </select>
               </div>
+              <div className="form-group">
+                <label className="wt-form-label">本地端口（留空自动）</label>
+                <input className="wt-form-input" type="number" placeholder="留空自动分配" value={localPortInput}
+                  onChange={e => setLocalPortInput(e.target.value)}
+                  onBlur={() => { if (!localPortInput) return; const n = Number(localPortInput);
+                    if (!Number.isFinite(n) || n < 1 || n > 65535) { window.WorkTools.toast.warning("本地端口需为 1-65535，已清空"); setLocalPortInput(""); return; }
+                    saveUi({ local_port: n }); }}
+                  style={{width:140}} />
+              </div>
+              <div className="form-group">
+                <label className="wt-form-label">服务转发节点</label>
+                <select className="wt-form-input" value={selNodeIp} onChange={e => { setSelNodeIp(e.target.value); saveUi({ node_ip: e.target.value }); }}>
+                  {nodes.length === 0 && <option>-- 登录后自动加载 --</option>}
+                  {nodes.map(n => <option key={n.ip} value={n.ip}>{n.ip}</option>)}
+                </select>
+              </div>
+            </div>
+            <div className="hint-line">
+              <span className={`status-dot ${hasConnectedSsh ? "online" : "offline"}`}></span>
+              {hasConnectedSsh
+                ? `已连接 ${sshConnections.filter(c => c.connected).length}/${sshConnections.length} 台`
+                : "未连接任何 SSH，转发前需先建立隧道"}
+              {!hasConnectedSsh && sshConnections.length > 0 && (
+                <button className="wt-btn wt-btn--secondary wt-btn--sm" onClick={gotoSshTab}>去连接 →</button>
+              )}
             </div>
           </div>
 
           <div className="card">
             <div className="card-header" style={{display:"flex",justifyContent:"space-between"}}>
-              <span>Pod 列表 ({filteredPods.length})</span>
-              <input placeholder="搜索 Pod..." value={search} onChange={e => setSearch(e.target.value)} className="search-input-sm" />
+              <span>服务转发 ({filteredServices.length})</span>
+              <input placeholder="搜索服务..." value={svcSearch} onChange={e => setSvcSearch(e.target.value)} className="search-input-sm" />
             </div>
             <div style={{maxHeight:400,overflow:"auto"}}>
               <table>
-                <thead><tr><th>Pod</th><th>IP</th><th>容器</th><th>端口</th><th>状态</th><th>操作</th></tr></thead>
+                <thead><tr><th>服务名</th><th>类型</th><th>ClusterIP</th><th>端口</th><th>操作</th></tr></thead>
                 <tbody>
-                  {filteredPods.map(p => (
-                    p.containers.map((c, ci) => (
-                      c.ports.map((pt, pti) => {
-                        const fwd = isForwarded(p.name, c.name, pt.container_port);
-                        const fm = getForwardMapping(p.name, c.name, pt.container_port);
-                        return (
-                          <tr key={`${p.name}-${ci}-${pti}`}>
-                            {pti === 0 && ci === 0 && <td rowSpan={p.containers.reduce((a,c) => a + Math.max(c.ports.length, 1), 0)}>{p.name}</td>}
-                            {pti === 0 && ci === 0 && <td rowSpan={p.containers.reduce((a,c) => a + Math.max(c.ports.length, 1), 0)}>{p.ip}</td>}
-                            {pti === 0 && <td rowSpan={Math.max(c.ports.length, 1)}>{c.name}</td>}
-                            <td>{pt.container_port}/{pt.protocol}</td>
-                            <td><span className={`badge ${p.status === "Running" ? "badge-success" : "badge-warning"}`}>{p.status}</span></td>
-                            <td>
-                              {fwd
-                                ? <button className="btn btn-danger btn-sm" onClick={() => handleUnforward(fm?.rule.id || "")}>取消</button>
-                                : <button className="btn btn-primary btn-sm" onClick={() => handleForward(p.name, c.name, pt.container_port)}>转发</button>
-                              }
-                            </td>
-                          </tr>
-                        );
-                      })
-                    ))
+                  {filteredServices.map(s => (
+                    s.ports.map((pt, pi) => {
+                      const rule = findServiceRule(s.name, pt.node_port);
+                      return (
+                        <tr key={`${s.name}-${pi}`}>
+                          {pi === 0 && <td rowSpan={Math.max(s.ports.length, 1)}>{s.name}</td>}
+                          {pi === 0 && <td rowSpan={Math.max(s.ports.length, 1)}>{s.service_type}</td>}
+                          {pi === 0 && <td rowSpan={Math.max(s.ports.length, 1)}>{s.cluster_ip}</td>}
+                          <td>{pt.port}/{pt.protocol}{pt.node_port ? ` (NodePort ${pt.node_port})` : " (无 NodePort)"}</td>
+                          <td>
+                            {rule
+                              ? <button className="wt-btn wt-btn--danger wt-btn--sm" onClick={() => handleUnforward(rule.id)}>取消</button>
+                              : <button className="wt-btn wt-btn--primary wt-btn--sm" disabled={!pt.node_port || forwarding} onClick={() => handleForwardService(s.name, pt.port, pt.node_port)}>
+                                  {forwarding && <span className="wt-spinner"></span>}
+                                  {forwarding ? "转发中" : "转发"}
+                                </button>
+                            }
+                          </td>
+                        </tr>
+                      );
+                    })
                   ))}
-                  {filteredPods.length === 0 && <tr><td colSpan={6} style={{textAlign:"center",color:"var(--text-tertiary)",padding:20}}>无 Pod</td></tr>}
+                  {filteredServices.length === 0 && <tr><td colSpan={5} className="empty-cell">无服务</td></tr>}
                 </tbody>
               </table>
             </div>
@@ -319,20 +408,29 @@ export default function TabK8sForward() {
               <div className="card">
               <div className="card-header">已转发列表</div>
               <table>
-                <thead><tr><th>Pod名称</th><th>Pod地址</th><th>本地端口</th><th>目标</th><th>SSH连接</th><th>操作</th></tr></thead>
+                <thead><tr><th>名称</th><th>服务地址</th><th>本地端口</th><th>目标</th><th>SSH连接</th><th>操作</th></tr></thead>
                 <tbody>
                   {forwards.rules.map(r => {
                     const m = forwards.mappings.find(m => m.rule_id === r.id && m.editable);
                     return (
                       <tr key={r.id}>
-                        <td>{r.pod_name || "-"}</td>
+                        <td>{r.service_name || "-"}</td>
                         <td>{m?.domain || `${r.remote_host}:${r.remote_port}`}</td>
-                        <td>{r.local_port}</td>
+                        <td>
+                          <code style={{marginRight:6}}>{r.local_port}</code>
+                          <button
+                            className="wt-btn wt-btn--secondary wt-btn--sm"
+                            style={{padding:"1px 6px",fontSize:11}}
+                            title={`复制 127.0.0.1:${r.local_port}`}
+                            onClick={() => copyText(`127.0.0.1:${r.local_port}`)}
+                          >复制</button>
+                        </td>
                         <td>{r.remote_host}:{r.remote_port}</td>
                         <td>{getConnectionName(r.ssh_connection_id)}</td>
                         <td>
-                          <button className="btn btn-secondary btn-sm" style={{marginRight:4}} onClick={() => setEditingForward({ rule_id: r.id, domain: m?.domain || `${r.remote_host}:${r.remote_port}`, local_port: r.local_port, pod_name: r.pod_name || "", remote_host: r.remote_host, remote_port: r.remote_port, local_host: r.local_host })}>编辑</button>
-                          <button className="btn btn-danger btn-sm" onClick={() => handleUnforward(r.id)}>取消</button>
+                          <button className="wt-btn wt-btn--secondary wt-btn--sm" style={{marginRight:4}} onClick={() => { const alias = forwards.mappings.find(mm => mm.rule_id === r.id && !mm.editable);
+    setEditingForward({ rule_id: r.id, domain: m?.domain || alias?.domain || r.service_name || `${r.remote_host}:${r.remote_port}`, local_port: r.local_port, rule: r }); }}>编辑</button>
+                          <button className="wt-btn wt-btn--danger wt-btn--sm" onClick={() => handleUnforward(r.id)}>取消</button>
                         </td>
                       </tr>
                     );
@@ -346,16 +444,17 @@ export default function TabK8sForward() {
       )}
 
       {editingForward && (
-        <div className="modal-overlay" onClick={() => setEditingForward(null)}>
-          <div className="modal" onClick={e => e.stopPropagation()}>
-            <h3>编辑转发</h3>
+        <div className="wt-modal-overlay" onClick={() => setEditingForward(null)}>
+          <div className="wt-modal" onClick={e => e.stopPropagation()}>
+            <div className="wt-modal-header"><h3>编辑转发</h3></div><div className="wt-modal-body">
             <div className="form-row">
-              <div className="form-group"><label>Pod地址</label><input value={editingForward.domain} onChange={e => setEditingForward({...editingForward, domain: e.target.value})} /></div>
-              <div className="form-group"><label>本地端口</label><input type="number" value={editingForward.local_port} onChange={e => setEditingForward({...editingForward, local_port: +e.target.value})} /></div>
+              <div className="form-group"><label className="wt-form-label">服务域名</label><input className="wt-form-input" value={editingForward.domain} onChange={e => setEditingForward({...editingForward, domain: e.target.value})} /></div>
+              <div className="form-group"><label className="wt-form-label">本地端口</label><input className="wt-form-input" type="number" value={editingForward.local_port} onChange={e => setEditingForward({...editingForward, local_port: +e.target.value})} /></div>
             </div>
             <div className="modal-actions">
-              <button className="btn btn-secondary" onClick={() => setEditingForward(null)}>取消</button>
-              <button className="btn btn-primary" onClick={handleUpdateForward}>保存</button>
+              <button className="wt-btn wt-btn--secondary" onClick={() => setEditingForward(null)}>取消</button>
+              <button className="wt-btn wt-btn--primary" onClick={handleUpdateForward}>保存</button>
+            </div>
             </div>
           </div>
         </div>

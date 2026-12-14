@@ -34,10 +34,9 @@ pub struct ForwardRule {
     pub cluster: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub namespace: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pod_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub container_name: Option<String>,
+    /// 按服务转发（节点 NodePort）时的服务名（alias 迁移老版本 pod 规则数据）
+    #[serde(skip_serializing_if = "Option::is_none", alias = "pod_name")]
+    pub service_name: Option<String>,
     #[serde(default)]
     pub ssh_connection_id: String,
 }
@@ -98,16 +97,18 @@ pub struct KuboardConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProxyConfig {
     #[serde(default = "default_proxy_port")]
-    pub port: u16, // 默认为 80
+    pub port: u16, // 默认为 8080
 }
 
 fn default_proxy_port() -> u16 {
-    80
+    8080
 }
 
 impl Default for ProxyConfig {
     fn default() -> Self {
-        Self { port: 80 }
+        Self {
+            port: default_proxy_port(),
+        }
     }
 }
 
@@ -127,6 +128,9 @@ pub struct PluginData {
     /// 加密版本：0 = v1（固定种子），1 = 主密钥（系统凭据库）
     #[serde(default)]
     pub enc_version: u8,
+    /// K8s 页上次选择（集群/命名空间/节点/SSH 连接/本地端口），登录后自动恢复
+    #[serde(default)]
+    pub ui: Option<UiState>,
 }
 
 impl PluginData {
@@ -144,10 +148,8 @@ impl PluginData {
             ssh.password = crate::crypto::migrate(&ssh.password)?;
         }
         if let Some(kuboard) = &mut self.kuboard {
-            kuboard.password =
-                crate::crypto::migrate(&kuboard.password).map_err(|e| {
-                    anyhow::anyhow!("迁移 Kuboard 连接的密码失败: {}", e)
-                })?;
+            kuboard.password = crate::crypto::migrate(&kuboard.password)
+                .map_err(|e| anyhow::anyhow!("迁移 Kuboard 连接的密码失败: {}", e))?;
         }
         self.enc_version = 1;
         Ok(true)
@@ -179,51 +181,70 @@ impl PluginData {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct UiState {
+    #[serde(default)]
+    pub cluster: Option<String>,
+    #[serde(default)]
+    pub namespace: Option<String>,
+    #[serde(default)]
+    pub node_ip: Option<String>,
+    #[serde(default)]
+    pub ssh_connection_id: Option<String>,
+    #[serde(default)]
+    pub local_port: Option<u16>,
+}
+
 impl Default for PluginData {
     fn default() -> Self {
         Self {
             ssh_connections: vec![],
             ssh: None,
             kuboard: None,
-            proxy: ProxyConfig { port: 80 },
+            proxy: ProxyConfig { port: 8080 },
             forward_rules: vec![],
             enc_version: 0,
+            ui: None,
         }
     }
 }
 
 // ── K8s 实体 ──
 
-/// 容器端口
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ContainerPort {
-    #[serde(default)]
-    pub name: Option<String>,
-    pub container_port: u16,
-    #[serde(default = "default_protocol")]
-    pub protocol: String, // TCP / UDP
-}
-
 fn default_protocol() -> String {
     "TCP".to_string()
 }
 
-/// 容器信息
+/// K8s Service 端口
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ContainerInfo {
-    pub name: String,
+pub struct ServicePortInfo {
     #[serde(default)]
-    pub ports: Vec<ContainerPort>,
+    pub name: Option<String>,
+    pub port: u16, // Service 端口
+    #[serde(default)]
+    pub target_port: u16, // 容器端口
+    #[serde(default)]
+    pub node_port: Option<u16>, // NodePort（仅 NodePort/LoadBalancer 类型有值）
+    #[serde(default = "default_protocol")]
+    pub protocol: String,
 }
 
-/// K8s Pod 信息
+/// K8s Service 信息
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PodInfo {
+pub struct ServiceInfo {
     pub name: String,
-    pub ip: String,     // Pod 的集群内 IP
-    pub status: String, // Running / Pending / Failed 等
+    #[serde(rename = "service_type")]
+    pub service_type: String, // ClusterIP / NodePort / LoadBalancer
+    pub cluster_ip: String,
     #[serde(default)]
-    pub containers: Vec<ContainerInfo>,
+    pub ports: Vec<ServicePortInfo>,
+}
+
+/// K8s 节点信息
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NodeInfo {
+    pub name: String,
+    pub ip: String,
 }
 
 // ── 状态类型 ──

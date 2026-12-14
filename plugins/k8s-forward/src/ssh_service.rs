@@ -208,8 +208,10 @@ impl SshService {
     }
 
     /// 添加端口转发规则，返回实际使用的本地端口
+    /// `rule_id`: 关联的持久化转发规则 ID，保证 `list_forwards()` 与存储层规则可对齐
     pub fn add_forward(
         &mut self,
+        rule_id: &str,
         local_host: &str,
         remote_host: &str,
         remote_port: u16,
@@ -352,7 +354,7 @@ impl SshService {
         });
 
         let rule = ForwardRule {
-            id: uuid::Uuid::new_v4().to_string(),
+            id: rule_id.to_string(),
             name: format!("forward-{}", local_port),
             local_host: local_host.to_string(),
             local_port,
@@ -361,8 +363,7 @@ impl SshService {
             rule_type: RuleType::Manual,
             cluster: None,
             namespace: None,
-            pod_name: None,
-            container_name: None,
+            service_name: None,
             ssh_connection_id: ssh_connection_id.to_string(),
         };
 
