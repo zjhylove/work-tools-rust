@@ -1,0 +1,322 @@
+/* SSH 会话插件样式 — 全部使用 var(--xxx) 设计令牌，兼容浅色/暗色主题 */
+
+.app {
+  display: flex;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: var(--font-size-base);
+}
+
+/* ── 左：连接管理 ─────────────────── */
+.conn-panel {
+  width: 250px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-secondary);
+}
+.panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-md);
+  border-bottom: 1px solid var(--border-color);
+}
+.panel-header span {
+  font-weight: 600;
+}
+.panel-body {
+  flex: 1;
+  overflow-y: auto;
+}
+
+/* ── 连接条目 ─────────────────────── */
+.conn-item {
+  padding: var(--space-sm) var(--space-md);
+  cursor: pointer;
+  border-bottom: 1px solid var(--border-light);
+  border-left: 3px solid transparent;
+  transition: background var(--transition-fast);
+}
+.conn-item:hover {
+  background: var(--hover-bg);
+}
+.conn-item--active {
+  background: var(--accent-light);
+  border-left-color: var(--accent);
+}
+.conn-line1 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.auth-tag {
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--accent-light);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.auth-tag--key {
+  background: var(--success-light);
+  color: var(--success-text);
+}
+.conn-name {
+  font-weight: 600;
+  font-size: var(--font-size-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.conn-session-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success-text);
+  flex-shrink: 0;
+  margin-left: auto;
+}
+.conn-line2 {
+  font-size: var(--font-size-xs);
+  color: var(--text-tertiary);
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.conn-actions {
+  display: none;
+  gap: var(--space-xs);
+  margin-top: 2px;
+}
+.conn-item:hover .conn-actions {
+  display: flex;
+}
+
+/* ── 主区：命令控制台 ─────────────── */
+.main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: var(--space-md);
+  gap: var(--space-sm);
+}
+.conn-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+}
+.conn-head-name {
+  font-weight: 600;
+  font-size: var(--font-size-md);
+}
+.conn-head-detail {
+  font-size: var(--font-size-xs);
+  color: var(--text-tertiary);
+}
+.timeout-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.app .timeout-input {
+  width: 80px;
+}
+.run-btn {
+  flex-shrink: 0;
+  min-width: 92px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+/* ── 终端视图 ─────────────────────── */
+.term-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  padding: var(--space-md);
+  overflow: hidden;
+}
+.exit-ok {
+  background: var(--success-light);
+  color: var(--success-text);
+  border: 1px solid var(--success-border);
+}
+.exit-err {
+  background: var(--error-light);
+  color: var(--error-text);
+  border: 1px solid var(--error-border);
+}
+.term-meta {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+.term-view {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  overflow: auto;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: var(--space-sm);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--text-primary);
+}
+
+/* ── 右：命令历史 ─────────────────── */
+.history-panel {
+  width: 260px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-secondary);
+}
+.history-item {
+  position: relative;
+  padding: var(--space-sm) var(--space-md);
+  padding-right: var(--space-xl);
+  cursor: pointer;
+  border-bottom: 1px solid var(--border-light);
+  transition: background var(--transition-fast);
+}
+.history-item:hover {
+  background: var(--hover-bg);
+}
+.history-cmd {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.history-meta {
+  font-size: var(--font-size-xs);
+  color: var(--text-tertiary);
+  margin-top: 2px;
+  display: flex;
+  gap: 8px;
+}
+.exit-ok {
+  color: var(--success-text);
+}
+.history-meta .exit-err {
+  color: var(--error-text);
+}
+.history-time {
+  font-size: var(--font-size-xs);
+  color: var(--text-tertiary);
+  margin-top: 1px;
+}
+.history-del {
+  position: absolute;
+  right: var(--space-sm);
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 2px 6px;
+}
+
+/* ── 持久会话 ─────────────────────── */
+.shell-head {
+  gap: var(--space-sm);
+}
+.shell-head .conn-head-detail {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shell-head .conn-head-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 200px;
+}
+.shell-head .wt-btn--sm {
+  white-space: nowrap;
+}
+.shell-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success-text);
+  flex-shrink: 0;
+}
+.app .shell-log {
+  height: 100%;
+}
+.shell-line {
+  min-height: 1.6em;
+}
+.shell-line--cmd {
+  color: var(--accent);
+  font-weight: 600;
+  margin-top: var(--space-xs);
+}
+.shell-line--out {
+  color: var(--text-primary);
+}
+.shell-line--sys {
+  color: var(--text-tertiary);
+  font-size: var(--font-size-xs);
+}
+.log-hint {
+  color: var(--text-tertiary);
+}
+.app .shell-log {
+  cursor: text;
+}
+.app .shell-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  box-shadow: none;
+  padding: 0;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  line-height: 1.6;
+}
+.shell-active {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: var(--space-xs);
+}
+.shell-prompt {
+  color: var(--accent);
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.shell-line--err {
+  color: var(--error-text);
+  font-weight: 600;
+}

@@ -1,0 +1,17 @@
+{
+  "id": "sql-console",
+  "name": "SQL 控制台",
+  "description": "数据库查询控制台：只读 SQL 执行、结果表格、查询历史（MySQL/PostgreSQL）",
+  "version": "1.0.0",
+  "icon": "🗄",
+  "author": "Work Tools Team",
+  "homepage": "https://github.com/worktools/sql-console",
+  "files": {
+    "macos": "libsql_console.dylib",
+    "linux": "libsql_console.so",
+    "windows": "sql_console.dll"
+  },
+  "assets": {
+    "entry": "index.html"
+  }
+}

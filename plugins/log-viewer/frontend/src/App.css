@@ -1,0 +1,261 @@
+/* 日志分析插件样式 — 全部使用 var(--xxx) 设计令牌，兼容浅色/暗色主题 */
+
+.app {
+  display: flex;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: var(--font-size-base);
+}
+
+/* ── 左：最近文件 ─────────────────── */
+.recent-panel {
+  width: 250px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-secondary);
+}
+.panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-md);
+  border-bottom: 1px solid var(--border-color);
+}
+.panel-header span {
+  font-weight: 600;
+}
+.panel-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--space-sm);
+}
+.open-btn {
+  width: 100%;
+  margin-bottom: var(--space-sm);
+}
+.recent-item {
+  position: relative;
+  padding: var(--space-sm) var(--space-md);
+  padding-right: var(--space-xl);
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  margin-bottom: 2px;
+  transition: background var(--transition-fast);
+}
+.recent-item:hover {
+  background: var(--hover-bg);
+}
+.recent-item--active {
+  background: var(--accent-light);
+}
+.recent-name {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.recent-meta {
+  font-size: var(--font-size-xs);
+  color: var(--text-tertiary);
+  margin-top: 2px;
+  display: flex;
+  gap: 8px;
+}
+.recent-del {
+  position: absolute;
+  right: var(--space-xs);
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 2px 6px;
+}
+
+/* ── 主区 ─────────────────────────── */
+.main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: var(--space-md);
+  gap: var(--space-sm);
+}
+.file-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+}
+.file-path {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.file-size {
+  font-size: var(--font-size-sm);
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+
+/* ── 过滤栏 ───────────────────────── */
+.filter-bar {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: center;
+}
+.app .app-mode-select {
+  width: 90px;
+  flex-shrink: 0;
+}
+.app .filter-input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+}
+.app .app-limit-select {
+  width: 100px;
+  flex-shrink: 0;
+}
+.cb-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.scan-btn {
+  flex-shrink: 0;
+  min-width: 92px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+/* ── 统计条 ───────────────────────── */
+.stats-bar {
+  display: flex;
+  gap: var(--space-lg);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+.truncated-warn {
+  color: var(--warning-text);
+}
+
+/* ── 视图区 ───────────────────────── */
+.tabs {
+  display: flex;
+  gap: var(--space-xs);
+  border-bottom: 1px solid var(--border-color);
+}
+.tab-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 6px 12px;
+  cursor: pointer;
+  font-size: var(--font-size-base);
+  border-bottom: 2px solid transparent;
+  transition: color var(--transition-fast);
+}
+.tab-btn:hover {
+  color: var(--text-primary);
+}
+.tab-btn--active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+.view-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  padding: var(--space-sm) var(--space-md) var(--space-md);
+  overflow: hidden;
+}
+.pager {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+}
+.pager-text {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+.orig-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+.app .orig-start {
+  width: 110px;
+  font-family: var(--font-mono);
+}
+.app .app-orig-count {
+  width: 100px;
+}
+.orig-total {
+  color: var(--text-tertiary);
+}
+
+/* ── 行列表 ───────────────────────── */
+.line-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+}
+.line-row {
+  display: flex;
+  align-items: flex-start;
+  border-bottom: 1px solid var(--border-light);
+}
+.line-row:hover {
+  background: var(--hover-bg);
+  cursor: pointer;
+}
+.line-no {
+  flex-shrink: 0;
+  width: 76px;
+  padding: 3px 8px;
+  text-align: right;
+  color: var(--text-tertiary);
+  user-select: none;
+  border-right: 1px solid var(--border-light);
+}
+.line-text {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 10px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--text-primary);
+}
+.line-text mark {
+  background: var(--warning-light);
+  color: var(--warning-text);
+  padding: 0 1px;
+  border-radius: 2px;
+}

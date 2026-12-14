@@ -1,0 +1,28 @@
+[package]
+name = "sql-console"
+version = "1.0.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+worktools-plugin-api = { path = "../../shared/plugin-api" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+anyhow = "1.0"
+tracing = "0.1"
+# 与 db-doc 同版本同驱动栈；chrono/uuid/rust_decimal/json 为结果值解码所需
+sqlx = { version = "0.8", features = ["mysql", "postgres", "runtime-tokio-rustls", "chrono", "uuid", "rust_decimal", "json"] }
+tokio = { version = "1.0", features = ["rt-multi-thread"] }
+chrono = "0.4"
+uuid = { version = "1.0", features = ["v4"] }
+urlencoding = "2.1"
+base64 = "0.22"
+# 值解码：rust_decimal（PG NUMERIC；sqlx 的 optional crate 不透传，须直接声明）
+rust_decimal = { version = "1.26", default-features = false, features = ["std"] }
+# 流式取行 TryStreamExt
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+tempfile = "3"

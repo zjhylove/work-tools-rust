@@ -1,0 +1,19 @@
+[package]
+name = "ssh-session"
+version = "1.0.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+worktools-plugin-api = { path = "../../shared/plugin-api" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+anyhow = "1.0"
+tracing = "0.1"
+# 与 k8s-forward 同版本（libssh2 绑定，vendored 构建）
+ssh2 = "0.9"
+
+[dev-dependencies]
+tempfile = "3"

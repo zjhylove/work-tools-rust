@@ -1,0 +1,17 @@
+{
+  "id": "log-viewer",
+  "name": "日志分析",
+  "description": "大日志文件分析：流式扫描、文本/正则过滤、行号窗口浏览（不受文件大小限制）",
+  "version": "1.0.0",
+  "icon": "📜",
+  "author": "Work Tools Team",
+  "homepage": "https://github.com/worktools/log-viewer",
+  "files": {
+    "macos": "liblog_viewer.dylib",
+    "linux": "liblog_viewer.so",
+    "windows": "log_viewer.dll"
+  },
+  "assets": {
+    "entry": "index.html"
+  }
+}

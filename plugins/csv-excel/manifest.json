@@ -1,0 +1,17 @@
+{
+  "id": "csv-excel",
+  "name": "CSV/Excel 工具",
+  "description": "表格数据工具：CSV/XLSX 预览、CSV↔JSON 互转、CSV→SQL、大文件无损拆分",
+  "version": "1.0.0",
+  "icon": "🗂",
+  "author": "Work Tools Team",
+  "homepage": "https://github.com/worktools/csv-excel",
+  "files": {
+    "macos": "libcsv_excel.dylib",
+    "linux": "libcsv_excel.so",
+    "windows": "csv_excel.dll"
+  },
+  "assets": {
+    "entry": "index.html"
+  }
+}

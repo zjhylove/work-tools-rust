@@ -1,0 +1,19 @@
+[package]
+name = "http-client"
+version = "1.0.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+worktools-plugin-api = { path = "../../shared/plugin-api" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+anyhow = "1.0"
+tracing = "0.1"
+# 与 k8s-forward/object-storage 同版本，避免 workspace 内出现第二份 reqwest
+reqwest = { version = "0.12", features = ["gzip"] }
+base64 = "0.22"
+# block_on 桥接用共享运行时（plugin-api::runtime::shared），类型来自 tokio
+tokio = { version = "1.0", features = ["rt-multi-thread"] }

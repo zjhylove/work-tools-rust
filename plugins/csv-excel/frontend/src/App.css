@@ -1,0 +1,221 @@
+/* CSV/Excel 工具插件样式 — 全部使用 var(--xxx) 设计令牌，兼容浅色/暗色主题 */
+
+.app {
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: var(--font-size-base);
+}
+.top-wrap {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-md);
+  gap: var(--space-sm);
+}
+
+/* ── 文件与选项栏 ─────────────────── */
+.file-row {
+  display: flex;
+  gap: var(--space-sm);
+}
+.app .path-input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+}
+.pick-btn {
+  flex-shrink: 0;
+}
+.opts-row {
+  display: flex;
+  gap: var(--space-md);
+  align-items: center;
+}
+.opt-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.app .app-sheet-select {
+  width: 160px;
+}
+.app .app-delim-select {
+  width: 120px;
+}
+.app .table-input {
+  width: 200px;
+  font-family: var(--font-mono);
+}
+.app .dir-input {
+  width: 280px;
+  font-family: var(--font-mono);
+}
+.app .lines-input {
+  width: 110px;
+}
+.cb-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.load-btn {
+  flex-shrink: 0;
+  min-width: 110px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+/* ── 动作 tabs ────────────────────── */
+.tabs {
+  display: flex;
+  gap: var(--space-xs);
+  border-bottom: 1px solid var(--border-color);
+}
+.tab-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 6px 12px;
+  cursor: pointer;
+  font-size: var(--font-size-base);
+  border-bottom: 2px solid transparent;
+  transition: color var(--transition-fast);
+}
+.tab-btn:hover {
+  color: var(--text-primary);
+}
+.tab-btn--active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+
+/* ── 内容区 ───────────────────────── */
+.content-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.view-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  padding: var(--space-md);
+  overflow: hidden;
+}
+.view-card.full {
+  overflow-y: auto;
+}
+.action-row {
+  display: flex;
+  gap: var(--space-md);
+  align-items: center;
+  flex-wrap: wrap;
+}
+.action-hint {
+  font-size: var(--font-size-xs);
+  color: var(--text-tertiary);
+}
+.app .in-text {
+  width: 100%;
+  min-height: 90px;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  resize: vertical;
+}
+.app .out-text {
+  flex: 1;
+  min-height: 100px;
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  background: var(--bg-primary);
+}
+.out-text:read-only {
+  color: var(--text-primary);
+}
+
+/* ── 预览表格 ─────────────────────── */
+.stats-bar {
+  display: flex;
+  gap: var(--space-lg);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+.truncated-warn {
+  color: var(--warning-text);
+}
+.result-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+}
+.result-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+}
+.result-table th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  text-align: left;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-color);
+  white-space: nowrap;
+  z-index: 1;
+}
+.result-table td {
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border-light);
+  color: var(--text-primary);
+  white-space: nowrap;
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.result-table tr:hover td {
+  background: var(--hover-bg);
+}
+
+/* ── 拆分结果 ─────────────────────── */
+.split-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  max-height: 140px;
+  overflow-y: auto;
+}
+.split-file {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--accent-light);
+  color: var(--accent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 280px;
+}

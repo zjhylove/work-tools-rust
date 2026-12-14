@@ -15,6 +15,11 @@ members = [
     "plugins/redis-client",
     "plugins/api-doc",
     "plugins/crypto-tools",
+    "plugins/http-client",
+    "plugins/log-viewer",
+    "plugins/csv-excel",
+    "plugins/ssh-session",
+    "plugins/sql-console",
     "tauri-app/src-tauri",
 ]
 resolver = "2"

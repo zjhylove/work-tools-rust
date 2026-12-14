@@ -1,0 +1,309 @@
+/* HTTP 客户端插件样式 — 全部使用 var(--xxx) 设计令牌，兼容浅色/暗色主题 */
+
+.app {
+  display: flex;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: var(--font-size-base);
+}
+
+/* ── 历史侧栏 ───────────────────────── */
+.history-panel {
+  width: 260px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-secondary);
+}
+.history-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-md);
+  border-bottom: 1px solid var(--border-color);
+}
+.history-header span {
+  font-weight: 600;
+}
+.history-list {
+  flex: 1;
+  overflow-y: auto;
+}
+.history-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-sm) var(--space-md);
+  cursor: pointer;
+  border-bottom: 1px solid var(--border-light);
+  transition: background var(--transition-fast);
+}
+.history-item:hover {
+  background: var(--hover-bg);
+}
+.history-main {
+  flex: 1;
+  min-width: 0;
+}
+.history-line1 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.method-tag {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--accent-light);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.history-url {
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.history-meta {
+  font-size: var(--font-size-xs);
+  color: var(--text-tertiary);
+  margin-top: 2px;
+  display: flex;
+  gap: 8px;
+}
+.history-del {
+  flex-shrink: 0;
+  padding: 2px 6px;
+}
+
+/* ── 主区 ──────────────────────────── */
+.main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  padding: var(--space-lg);
+  gap: var(--space-md);
+}
+
+.request-bar {
+  display: flex;
+  gap: var(--space-sm);
+}
+/* .app 前缀提升特异性：宿主注入的 .wt-form-input{width:100%} 在插件样式之后加载 */
+.app .method-select {
+  width: 110px;
+  flex-shrink: 0;
+}
+.url-wrap {
+  flex: 1;
+}
+.url-wrap .wt-form-input {
+  width: 100%;
+  font-family: var(--font-mono);
+}
+.send-btn {
+  flex-shrink: 0;
+  min-width: 92px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.auth-row {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: center;
+  flex-wrap: wrap;
+}
+.app .auth-select {
+  width: 130px;
+  flex-shrink: 0;
+}
+.auth-row .wt-form-input:not(.auth-select):not(.timeout-input) {
+  width: 180px;
+}
+.auth-row .auth-wide {
+  width: 320px !important;
+}
+.app .timeout-input {
+  width: 80px;
+  flex-shrink: 0;
+}
+.auth-label {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+.auth-right {
+  margin-left: auto;
+}
+
+.tabs {
+  display: flex;
+  gap: var(--space-xs);
+  border-bottom: 1px solid var(--border-color);
+}
+.tab-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 6px 12px;
+  cursor: pointer;
+  font-size: var(--font-size-base);
+  border-bottom: 2px solid transparent;
+  transition: color var(--transition-fast);
+}
+.tab-btn:hover {
+  color: var(--text-primary);
+}
+.tab-btn--active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+.tab-count {
+  font-size: var(--font-size-xs);
+  color: var(--text-tertiary);
+  margin-left: 4px;
+}
+
+/* ── 请求头编辑 ─────────────────────── */
+.kv-row {
+  display: flex;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-sm);
+}
+.app .kv-key {
+  width: 220px;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+}
+.app .kv-value {
+  flex: 1;
+  font-family: var(--font-mono);
+}
+.kv-static {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  padding: 2px 0;
+  word-break: break-all;
+}
+.kv-static b {
+  color: var(--text-primary);
+}
+
+/* ── 请求体 ────────────────────────── */
+.body-textarea {
+  width: 100%;
+  min-height: 140px;
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: var(--space-sm);
+  outline: none;
+  transition: border-color var(--transition-fast);
+}
+.body-textarea:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+.body-textarea:disabled {
+  background: var(--bg-tertiary);
+  color: var(--text-tertiary);
+  cursor: not-allowed;
+}
+.tab-hint {
+  font-size: var(--font-size-xs);
+  color: var(--text-tertiary);
+  margin-top: var(--space-sm);
+}
+
+/* ── 响应区 ────────────────────────── */
+.response-card {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+  padding: var(--space-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+.resp-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  flex-wrap: wrap;
+}
+.status-pill {
+  font-weight: 700;
+  font-size: var(--font-size-sm);
+  padding: 2px 10px;
+  border-radius: var(--radius-xs);
+  flex-shrink: 0;
+}
+.status-pill--ok {
+  background: var(--success-light);
+  color: var(--success-text);
+  border: 1px solid var(--success-border);
+}
+.status-pill--warn {
+  background: var(--warning-light);
+  color: var(--warning-text);
+  border: 1px solid var(--warning-border);
+}
+.status-pill--err {
+  background: var(--error-light);
+  color: var(--error-text);
+  border: 1px solid var(--error-border);
+}
+.resp-meta {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  display: flex;
+  gap: var(--space-md);
+}
+.resp-actions {
+  margin-left: auto;
+  display: flex;
+  gap: var(--space-xs);
+}
+.truncated-warn {
+  font-size: var(--font-size-sm);
+  color: var(--warning-text);
+}
+.body-view {
+  margin: 0;
+  max-height: 320px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: var(--space-sm);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.resp-headers {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 260px;
+  overflow-y: auto;
+}
