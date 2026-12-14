@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Work Tools 插件功能测试（13 个插件逐个真实链路，CDP 驱动真实应用）
+ * Work Tools 插件功能测试（18 个插件逐个真实链路，CDP 驱动真实应用）
  *
  * 与 e2e-test.mjs 互补：e2e 覆盖宿主级运行时（沙箱/桥接回路/主题/剪贴板/多 pane），
  * 本脚本对每个插件走「UI 同链路」的功能断言（pluginAPI.call → 宿主桥 → DLL 后端）。
@@ -11,6 +11,13 @@
  * - 便携 Redis（redis-client 真实链路，可选）：D:\Tools\redis-portable\redis-server.exe
  * - Spring Boot fat jar（api-doc 真实链路）：hrms-data-goods（含标准方法级 mapping 注解；
  *   注：无方法注解的支撑模块扫描结果为 0 属预期，见 api-doc scan_controllers 过滤逻辑）
+ * - http-client / sql-console（GUI 场景插件）：本地 Node mock / 便携 MariaDB，无外网依赖；
+ *   未安装时自动从仓库部署（manifest+DLL+assets+注册表），测完自动卸载并恢复现场
+ *
+ * GUI 场景（TESTS 函数链之外的第二层，GUI_TESTS 注册）：CDP 驱动真实控件操作 UI、
+ * 断言 DOM 结果与 mock 线上报文，并保存亮/暗双主题截图到 target/functest-shots/
+ * 供视觉复核（函数链断言发现不了"控件被挤出可视区"这类布局 bug）。
+ * 挂接写法见 docs/plugin-development.md「GUI 自动化测试」。
  *
  * 用法（仓库根目录）：
  *   node scripts/plugin-functest.mjs              # 完整流程（构建插件 DLL → 测试）
@@ -26,6 +33,7 @@ import fs from "fs";
 import path from "path";
 import os from "os";
 import net from "net";
+import http from "http";
 import crypto from "crypto";
 
 // ── CLI ──
@@ -34,7 +42,8 @@ const NO_BUILD = args.has("--no-build");
 const KEEP = args.has("--keep");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const APP_EXE = path.join("target", "release", "work-tools.exe");
+const IS_WIN = process.platform === "win32";
+const APP_EXE = path.join("target", "release", IS_WIN ? "work-tools.exe" : "work-tools");
 const CDP = "http://127.0.0.1:9222";
 const HOME = os.homedir();
 const WT_DIR = path.join(HOME, ".worktools");
@@ -68,6 +77,73 @@ const waitForPort = (port, ms = 20000) => new Promise((res) => {
   const t0 = Date.now(); const tryOnce = () => { const s = net.connect(port, "127.0.0.1");
     s.once("connect", () => { s.destroy(); res(true); }); s.once("error", () => {
       Date.now() - t0 > ms ? res(false) : setTimeout(tryOnce, 400); }); }; tryOnce(); });
+
+// ── GUI 驱动辅助（CDP 驱动 + 截图；模式说明见 docs/plugin-development.md「GUI 自动化测试」）──
+const SHOT_DIR = path.join("target", "functest-shots");
+async function shot(main, file) {
+  fs.mkdirSync(SHOT_DIR, { recursive: true });
+  const r = await main.send("Page.captureScreenshot", { format: "png" });
+  fs.writeFileSync(path.join(SHOT_DIR, file), Buffer.from(r.data, "base64"));
+  console.log(`    截图: ${path.join(SHOT_DIR, file)}`);
+}
+// React 受控组件赋值：必须走 native setter 再派发事件，直接改 .value 不触发状态更新
+const SET_REACT = `(el, value, proto, ev) => {
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+  setter.call(el, value);
+  el.dispatchEvent(new Event(ev, { bubbles: true }));
+}`;
+async function setReact(frame, sel, value, proto, ev) {
+  await frame.eval(`(() => {
+    const el = document.querySelector(${JSON.stringify(sel)});
+    if (!el) throw new Error('NO-EL: ' + ${JSON.stringify(sel)});
+    (${SET_REACT})(el, ${JSON.stringify(value)}, ${proto}, ${JSON.stringify(ev)});
+  })()`);
+}
+/** 按可见文本点按钮；scope 限定查找范围（如 ".tab-btn"、".wt-modal button"） */
+async function clickText(frame, text, scope = "button") {
+  await frame.eval(`(() => {
+    const el = [...document.querySelectorAll(${JSON.stringify(scope)})].find(b => b.textContent.includes(${JSON.stringify(text)}));
+    if (!el) throw new Error('NO-BTN: ' + ${JSON.stringify(text)});
+    el.click();
+  })()`);
+}
+async function waitForSel(frame, sel, ms = 10000, step = 250) {
+  for (let t = 0; t < ms; t += step) {
+    await sleep(step);
+    if (await frame.eval(`!!document.querySelector(${JSON.stringify(sel)})`)) return true;
+  }
+  return false;
+}
+/** 主题切换到 target（读宿主主题，等插件帧跟随） */
+async function setThemeTo(main, frame, target) {
+  for (let i = 0; i < 40; i++) {
+    const host = (await main.eval("document.documentElement.dataset.theme")) || "";
+    if (host === target) break;
+    await main.eval("document.querySelectorAll('.sidebar-footer-btn')[1].click()");
+    await sleep(100);
+  }
+  for (let i = 0; i < 40; i++) {
+    if ((await frame.eval("document.documentElement.dataset.theme")) === target) break;
+    await sleep(100);
+  }
+}
+
+/** 双主题截图：以用户当前主题为基准——先落到 light 拍基准，再切 dark 拍暗色，最后还原。
+ *  用户 localStorage 持久化为 dark 时，不修正会让 -light.png 实为暗色、且跟随断言误判。 */
+async function themeShots(main, frame, basename) {
+  await sleep(3200); // 等 toast 消失（宿主 toast 存活 3000ms），截图无遮挡
+  const initial = (await main.eval("document.documentElement.dataset.theme")) || "light";
+  if (initial !== "light") await setThemeTo(main, frame, "light");
+  await shot(main, `${basename}-light.png`);
+
+  await setThemeTo(main, frame, "dark");
+  const darkOk = (await frame.eval("document.documentElement.dataset.theme")) === "dark";
+  report("插件帧跟随 dark", darkOk, "");
+  await sleep(400);
+  await shot(main, `${basename}-dark.png`);
+
+  await setThemeTo(main, frame, initial); // 还原用户原主题
+}
 
 // ── 结果收集 ──
 const rows = []; let cur = "";
@@ -117,6 +193,19 @@ async function startMariadb() {
   if (!(await waitForPort(MB_PORT, 30000))) {
     console.log("  mariadbd 端口未就绪，stderr 尾部:", fs.readFileSync(path.join(TMP, "mariadbd.err.log"), "utf8").slice(-400));
     return false;
+  }
+  // TCP 就绪 ≠ 引擎就绪：首次冷启动握手可能慢于插件侧超时，轮询真实查询直到成功
+  const readyDeadline = Date.now() + 20000;
+  const mariadbCli = path.join(MB_DIR, "bin", "mariadb.exe");
+  for (;;) {
+    const probe = spawnSync(mariadbCli,
+      ["--no-defaults", "-h127.0.0.1", `-P${MB_PORT}`, "-uroot", "-e", "SELECT 1"], { encoding: "utf8" });
+    if (probe.status === 0) break;
+    if (Date.now() > readyDeadline) {
+      console.log("  MariaDB 引擎 20s 未就绪:", String(probe.stderr || probe.stdout || "").slice(-300));
+      return false;
+    }
+    await sleep(500);
   }
   const schema = "CREATE DATABASE IF NOT EXISTS wt_e2e CHARACTER SET utf8mb4; USE wt_e2e; \
     CREATE TABLE IF NOT EXISTS wt_user (id INT PRIMARY KEY AUTO_INCREMENT, name VARCHAR(50) NOT NULL, created_at DATETIME); \
@@ -460,6 +549,490 @@ async function testCryptoTools(f) {
   report("base64 多行空白输入解码", r.ok && get(r, "r.output") === "你好", r.e || "");
 }
 
+// ── 插件部署/恢复（GUI 场景插件通用）+ http 本地 mock ──
+let hcMock = null, hcMockPort = 0, hcMockSeen = {};
+const DEPLOYED_BY_US = new Set(); // 本脚本安装的插件（测后卸载）
+const HIST_BACKUPS = new Map(); // id -> { existed, backup }
+
+/** 本地确定性 mock（无外网依赖）；hcMockSeen 记录最近一次线上报文供断言 */
+async function startHttpMock() {
+  hcMockSeen = {};
+  await new Promise((res) => {
+    hcMock = http.createServer((req, res0) => {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        Object.assign(hcMockSeen, {
+          method: req.method, url: req.url,
+          authorization: req.headers["authorization"] || "",
+          xfunctest: req.headers["x-functest"] || "", body,
+        });
+        res0.writeHead(200, { "Content-Type": "application/json", "X-Mock": "1" });
+        res0.end(JSON.stringify({ ok: true, echo: body }));
+      });
+    });
+    hcMock.listen(0, "127.0.0.1", () => { hcMockPort = hcMock.address().port; res(); });
+  });
+}
+
+/** 未安装则从仓库部署（manifest+DLL+assets+注册表）；返回 false 表示 DLL/assets 缺失 */
+function ensurePluginDeployed(id) {
+  const dir = path.join(WT_DIR, "plugins", id);
+  const regPath = path.join(WT_DIR, "config", "installed-plugins.json");
+  const registry = JSON.parse(fs.readFileSync(regPath, "utf8"));
+  const mpath = path.join("plugins", id, "manifest.json");
+  if (!fs.existsSync(mpath)) return false;
+  const manifest = JSON.parse(fs.readFileSync(mpath, "utf8"));
+  const platKey = IS_WIN ? "windows" : process.platform === "darwin" ? "macos" : "linux";
+  const dll = (manifest.files || {})[platKey];
+  if (!dll || !fs.existsSync(path.join("target", "release", dll))) return false;
+  if (!fs.existsSync(path.join("plugins", id, "assets", "index.html"))) {
+    if (fs.existsSync(path.join("plugins", id, "frontend", "package.json"))) {
+      sh0("npm run build", path.join("plugins", id, "frontend"));
+    } else return false;
+  }
+  if (registry[id]) {
+    // 用户已安装：现场不动，但 DLL 换成本次构建产物（运行中的 DLL 可 rename 不可覆盖；
+    // 应用随后被 kill+重启，新 DLL 生效，保证测的是本次构建而非旧安装版）
+    const dst = path.join(dir, dll);
+    try { fs.renameSync(dst, dst + ".old"); } catch {}
+    fs.copyFileSync(path.join("target", "release", dll), dst);
+    try { fs.rmSync(dst + ".old", { force: true }); } catch {}
+    return true;
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(mpath, path.join(dir, "manifest.json"));
+  fs.copyFileSync(path.join("target", "release", dll), path.join(dir, dll));
+  fs.cpSync(path.join("plugins", id, "assets"), path.join(dir, "assets"), { recursive: true });
+  registry[id] = { id, name: manifest.name, description: manifest.description,
+    version: manifest.version, icon: manifest.icon, author: manifest.author, homepage: manifest.homepage,
+    installed_at: new Date().toISOString(), enabled: true,
+    assets_path: path.join(dir, "assets"), library_path: path.join(dir, dll) };
+  // 原子写入：与宿主 plugin_registry 的持久化惯例对齐（崩溃不损坏注册表）
+  const regTmp = regPath + ".tmp";
+  fs.writeFileSync(regTmp, JSON.stringify(registry, null, 2));
+  fs.renameSync(regTmp, regPath);
+  DEPLOYED_BY_US.add(id);
+  return true;
+}
+
+/** 备份插件历史文件（测试可能写入，测后还原） */
+function backupPluginHistory(id) {
+  const hist = path.join(WT_DIR, "history", "plugins", `${id}.json`);
+  const existed = fs.existsSync(hist);
+  const backup = existed ? hist + ".functest-bak" : null;
+  if (backup) fs.copyFileSync(hist, backup);
+  HIST_BACKUPS.set(id, { existed, backup });
+}
+
+/** 恢复现场：历史文件还原 + 本脚本安装的插件卸载（finally 调用，应用须已退出） */
+function restoreDeployedPlugins() {
+  for (const [id, { existed, backup }] of HIST_BACKUPS) {
+    const hist = path.join(WT_DIR, "history", "plugins", `${id}.json`);
+    try {
+      if (backup) { fs.copyFileSync(backup, hist); fs.rmSync(backup, { force: true }); }
+      else if (!existed) fs.rmSync(hist, { force: true });
+    } catch {}
+  }
+  for (const id of DEPLOYED_BY_US) {
+    try {
+      fs.rmSync(path.join(WT_DIR, "plugins", id), { recursive: true, force: true });
+      const regPath = path.join(WT_DIR, "config", "installed-plugins.json");
+      const registry = JSON.parse(fs.readFileSync(regPath, "utf8"));
+      delete registry[id];
+      const regTmp = regPath + ".tmp";
+      fs.writeFileSync(regTmp, JSON.stringify(registry, null, 2));
+      fs.renameSync(regTmp, regPath);
+    } catch {}
+  }
+}
+
+async function testHttpClient(f) {
+  cur = "http-client";
+  if (!hcMockPort) { skip("http-client 函数链（本地 mock 未启动）"); return; }
+  const base = `http://127.0.0.1:${hcMockPort}`;
+  let r = await pcall(f, "http-client", "send_request", {
+    method: "POST", url: `${base}/functest`, headers: [{ key: "X-Functest", value: "1" }],
+    body: '{"ft":1}', auth: { type: "basic", username: "u", password: "p" }, timeout_ms: 5000,
+  });
+  report("send_request 状态/体透传", r.ok && get(r, "r.response.status") === 200 &&
+    String(get(r, "r.response.body")).includes('"ok":true'),
+    r.e || JSON.stringify(get(r, "r.response") || {}).slice(0, 70));
+  report("耗时/大小字段", r.ok && typeof get(r, "r.response.duration_ms") === "number" && get(r, "r.response.size_bytes") > 0, "");
+  r = await pcall(f, "http-client", "send_request", { method: "BAD METHOD", url: `${base}/x` });
+  report("非法方法干净报错", !r.ok && /无效的 HTTP 方法/.test(r.e || ""), (r.e || "").slice(0, 60));
+  r = await pcall(f, "http-client", "send_request", { method: "GET", url: "ftp://example.com/x" });
+  report("非 http(s) 协议拒绝", !r.ok && /http\/https/.test(r.e || ""), (r.e || "").slice(0, 60));
+  r = await pcall(f, "http-client", "list_history", {});
+  const hist = Array.isArray(get(r, "r")) ? get(r, "r") : [];
+  report("历史含本次请求", hist.some((e) => e.url.includes("/functest") && e.status === 200), `len=${hist.length}`);
+  report("mock 线上 Basic/头/体", hcMockSeen.authorization === "Basic dTpw" &&
+    hcMockSeen.xfunctest === "1" && hcMockSeen.body === '{"ft":1}',
+    `${hcMockSeen.authorization} ${hcMockSeen.xfunctest} ${String(hcMockSeen.body || "").slice(0, 20)}`);
+  r = await pcall(f, "http-client", "clear_history", {});
+  report("clear_history 清空", r.ok && Array.isArray(get(r, "r")) && get(r, "r").length === 0, r.e || "");
+}
+
+/** GUI 场景：CDP 驱动真实控件，断言 DOM + mock 线上报文，双主题截图 */
+async function guiTestHttpClient(main, f) {
+  cur = "http-client";
+  if (!hcMockPort) { skip("http-client GUI 场景（本地 mock 未启动）"); return; }
+  const base = `http://127.0.0.1:${hcMockPort}`;
+  await setReact(f, ".method-select", "POST", "HTMLSelectElement.prototype", "change");
+  await setReact(f, ".url-wrap input", `${base}/gui`, "HTMLInputElement.prototype", "input");
+  await setReact(f, ".auth-select", "bearer", "HTMLSelectElement.prototype", "change");
+  await sleep(300);
+  await setReact(f, ".auth-row input.auth-wide", "ft-token", "HTMLInputElement.prototype", "input");
+  await clickText(f, "添加请求头");
+  await sleep(300);
+  await setReact(f, ".kv-row .kv-key", "X-Functest", "HTMLInputElement.prototype", "input");
+  await setReact(f, ".kv-row .kv-value", "1", "HTMLInputElement.prototype", "input");
+  await clickText(f, "请求体", ".tab-btn");
+  await sleep(300);
+  await setReact(f, ".body-textarea", '{"gui":1}', "HTMLTextAreaElement.prototype", "input");
+  await clickText(f, "发送");
+  const pillShown = await waitForSel(f, ".status-pill", 10000);
+  const pill = pillShown ? String(await f.eval("document.querySelector('.status-pill')?.textContent || ''")) : "";
+  report("GUI 发送：200 状态胶囊", pill.includes("200"), pill || "胶囊未出现");
+  report("GUI 成功 toast", await waitForSel(f, ".wt-toast--success", 3000, 150), "");
+  report("GUI 历史侧栏有记录", (await f.eval("document.querySelectorAll('.history-item').length")) >= 1, "");
+  report("GUI 线上报文（Bearer/头/路径）", hcMockSeen.authorization === "Bearer ft-token" &&
+    hcMockSeen.xfunctest === "1" && hcMockSeen.url === "/gui", `${hcMockSeen.authorization} ${hcMockSeen.xfunctest}`);
+  await f.eval("document.querySelector('.history-item .history-del').click()");
+  const modal = await waitForSel(f, ".wt-modal-overlay", 3000);
+  report("GUI 删除确认弹窗（不可逆操作）", modal, "");
+  if (modal) {
+    await clickText(f, "确定", ".wt-modal button");
+    await sleep(400);
+    report("GUI 删除后清空", (await f.eval("document.querySelectorAll('.history-item').length")) === 0, "");
+  }
+  await themeShots(main, f, "http-client");
+}
+
+/** GUI 帧重连（location.reload 会更换执行上下文）：帧出现 + pluginAPI 就绪双轮询，
+ *  避免慢加载时固定 sleep 后一次性取 DOM 抛 LIST-NOT-READY 报废整个场景 */
+async function reopenFrame(id) {
+  let t = null;
+  for (let i = 0; i < 25 && !t; i++) {
+    await sleep(400);
+    t = (await targets()).find((x) => x.url.includes("wtplugin") && x.url.includes(id));
+  }
+  if (!t) throw new Error(`帧未出现: ${id}`);
+  const f = await connect(t.webSocketDebuggerUrl);
+  for (let i = 0; i < 30; i++) {
+    const ready = await f.eval("typeof window.pluginAPI === 'object' && typeof window.pluginAPI.call === 'function'").catch(() => false);
+    if (ready === true) break;
+    await sleep(500);
+  }
+  await sleep(800);
+  return f;
+}
+
+// ── sql-console：只读查询控制台（依赖便携 MariaDB；未装则自动部署）──
+const SC_CONN = { name: "E2E-SQLConsole", db_type: "mysql", host: "127.0.0.1", port: MB_PORT, database: "wt_e2e", username: "root", password: "" };
+
+async function testSqlConsole(f, mariadbUp) {
+  cur = "sql-console";
+  if (!mariadbUp) { skip("sql-console 真实链路（未找到便携 MariaDB）"); return; }
+  // 连接 CRUD（API 为扁平参数：params 即连接对象）
+  let r = await pcall(f, "sql-console", "save_connection", SC_CONN);
+  const cid = get(r, "r.id");
+  report("save_connection 保存", r.ok && !!cid, r.e || JSON.stringify(r.r).slice(0, 60));
+  r = await pcall(f, "sql-console", "list_connections", {});
+  const listed = (get(r, "r") || []).find((x) => x.name === SC_CONN.name);
+  report("list_connections 脱敏（密码置空）", r.ok && !!listed && listed.password === "", r.e || "");
+  r = await pcall(f, "sql-console", "test_connection", SC_CONN);
+  report("test_connection 真实 MySQL", r.ok && get(r, "r.ok") === true, (r.e || JSON.stringify(r.r)).slice(0, 70));
+  // 只读查询
+  r = await pcall(f, "sql-console", "run_query", { connection_id: cid, sql: "SELECT id, name FROM wt_user ORDER BY id" });
+  const cols = JSON.stringify(get(r, "r.result.columns") || []);
+  report("run_query SELECT 真实查询", r.ok && cols.includes("id") && cols.includes("name") && (get(r, "r.result.rows") || []).length >= 1,
+    r.e || JSON.stringify({ cols: get(r, "r.result.columns"), rows: (get(r, "r.result.rows") || []).length }).slice(0, 70));
+  // DATETIME 必须解码为可读文本（抓"字符串缓冲被裸读成整数"类缺陷）
+  const dtRow = await pcall(f, "sql-console", "run_query", { connection_id: cid, sql: "SELECT created_at FROM wt_user LIMIT 1" });
+  const dtVal = ((get(dtRow, "r.result.rows") || [])[0] || [])[0];
+  report("DATETIME 解码为可读文本", typeof dtVal === "string" && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(dtVal), String(dtVal));
+  // VARCHAR 不被误读为数字（抓整数裸读缺陷）
+  const nmRow = await pcall(f, "sql-console", "run_query", { connection_id: cid, sql: "SELECT name FROM wt_user LIMIT 1" });
+  const nmVal = ((get(nmRow, "r.result.rows") || [])[0] || [])[0];
+  report("VARCHAR 解码为原文本", nmVal === "e2e", String(nmVal));
+  const scalar = (rr) => ((get(rr, "r.result.rows") || [])[0] || [])[0];
+  const countBefore = await pcall(f, "sql-console", "run_query", { connection_id: cid, sql: "SELECT COUNT(*) AS c FROM wt_user" });
+  // 写入被只读守卫拒绝，且数据未变
+  r = await pcall(f, "sql-console", "run_query", { connection_id: cid, sql: "INSERT INTO wt_user (name, created_at) VALUES ('x', NOW())" });
+  report("INSERT 被只读守卫拒绝", !r.ok && /只读模式/.test(r.e || ""), (r.e || "").slice(0, 70));
+  const countAfter = await pcall(f, "sql-console", "run_query", { connection_id: cid, sql: "SELECT COUNT(*) AS c FROM wt_user" });
+  report("被拒写入未影响数据", scalar(countBefore) !== null && scalar(countBefore) === scalar(countAfter),
+    `${JSON.stringify(scalar(countBefore))} vs ${JSON.stringify(scalar(countAfter))}`);
+  r = await pcall(f, "sql-console", "run_query", { connection_id: cid, sql: "SELECT 1; DROP TABLE wt_user" });
+  report("多语句拒绝", !r.ok && /单条/.test(r.e || ""), (r.e || "").slice(0, 60));
+  r = await pcall(f, "sql-console", "run_query", { connection_id: cid, sql: "SELECT * FROM wt_user INTO OUTFILE '/tmp/x'" });
+  report("INTO OUTFILE 拒绝", !r.ok && /OUTFILE/.test(r.e || ""), (r.e || "").slice(0, 60));
+  r = await pcall(f, "sql-console", "run_query", { connection_id: cid, sql: "SELECT * FROM e2e_no_such_table" });
+  report("不存在的表干净报错", !r.ok && !/panicked/i.test(r.e || ""), (r.e || "").slice(0, 80));
+  // 历史
+  r = await pcall(f, "sql-console", "list_history", {});
+  report("历史含成功查询", r.ok && (get(r, "r") || []).some((e) => e.sql.includes("wt_user")), `len=${(get(r, "r") || []).length}`);
+  r = await pcall(f, "sql-console", "clear_history", {});
+  report("clear_history 清空", r.ok && (get(r, "r") || []).length === 0, r.e || "");
+  if (cid) { const rd = await pcall(f, "sql-console", "delete_connection", { id: cid }); report("delete_connection 清理", rd.ok, rd.e || ""); }
+}
+
+/** GUI 场景：重建测试连接 → 重载帧 → 驱动 SQL 编辑与运行 → 断言表格 → 双主题截图 */
+async function guiTestSqlConsole(main, f) {
+  cur = "sql-console";
+  if (!mariadbUp) { skip("sql-console GUI 场景（未找到便携 MariaDB）"); return; }
+  // 函数链结尾会清理连接 —— GUI 先重建一条
+  const rs = await pcall(f, "sql-console", "save_connection", SC_CONN);
+  if (!rs.ok) { report("GUI 前置：重建连接", false, rs.e || ""); return; }
+  // 重载帧让连接列表加载出来，并选中 E2E 连接
+  await f.eval("location.reload()");
+  f = await reopenFrame("sql-console");
+  await f.eval(`(() => {
+    const el = [...document.querySelectorAll('.conn-item')].find(x => x.textContent.includes('E2E-SQLConsole'));
+    if (!el) throw new Error('LIST-NOT-READY: 连接列表 3s 内未渲染');
+    el.click();
+  })()`);
+  await sleep(300);
+  await setReact(f, ".sql-editor", "SELECT id, name, created_at FROM wt_user", "HTMLTextAreaElement.prototype", "input");
+  await clickText(f, "运行");
+  const table = await waitForSel(f, ".result-table", 10000);
+  report("GUI 运行：结果表格出现", table, "");
+  const rowCount = (await f.eval("document.querySelectorAll('.result-table tbody tr').length")) || 0;
+  report("GUI 结果有数据行", rowCount >= 1, `rows=${rowCount}`);
+  const meta = String(await f.eval("document.querySelector('.result-meta')?.textContent || ''"));
+  report("GUI 结果元信息（行数/耗时）", /\d+ 行/.test(meta) && /\d+ ms/.test(meta), meta.trim());
+  await themeShots(main, f, "sql-console");
+  // 收尾：清理测试连接（不影响已渲染结果）
+  const lc = await pcall(f, "sql-console", "list_connections", {});
+  const mine = (get(lc, "r") || []).find((x) => x.name === SC_CONN.name);
+  if (mine) await pcall(f, "sql-console", "delete_connection", { id: mine.id });
+}
+
+// ── log-viewer：本地临时日志文件真实链路（无外部依赖）──
+let lvLog = "", lvLong = "";
+
+function ensureLogFixtures() {
+  // 无 MariaDB 机器上 TMP 可能从未被创建（此前仅 startMariadb 顺手 mkdir）
+  fs.mkdirSync(TMP, { recursive: true });
+  lvLog = path.join(TMP, "functest.log");
+  lvLong = path.join(TMP, "functest-long.log");
+  fs.writeFileSync(
+    lvLog,
+    "2026-12-10 10:00:01 INFO service started port=8080\n" +
+      "2026-12-10 10:00:02 ERROR db connect failed: timeout\n" +
+      "2026-12-10 10:00:03 INFO retry scheduled\n" +
+      "2026-12-10 10:00:04 WARN slow query 1200ms\n" +
+      "2026-12-10 10:00:05 ERROR give up after 3 attempts\n" +
+      "2026-12-10 10:00:06 INFO shutdown complete\n",
+    "utf8"
+  );
+  fs.writeFileSync(lvLong, `${"y".repeat(6000)}x\n`, "utf8");
+}
+
+async function testLogViewer(f) {
+  cur = "log-viewer";
+  if (!lvLog) { skip("log-viewer（临时日志文件未创建）"); return; }
+  let r = await pcall(f, "log-viewer", "scan_log", {
+    path: lvLog, mode: "text", keyword: "error", rows_limit: 200,
+  });
+  report("文本过滤（默认不区分大小写）", r.ok && get(r, "r.result.total_matched") === 2 &&
+    (get(r, "r.result.rows") || [])[0]?.n === 2, r.e || JSON.stringify(get(r, "r.result") || {}).slice(0, 70));
+  r = await pcall(f, "log-viewer", "scan_log", { path: lvLog, mode: "regex", keyword: "ERROR|WARN", rows_limit: 200 });
+  report("正则过滤", r.ok && get(r, "r.result.total_matched") === 3, r.e || "");
+  r = await pcall(f, "log-viewer", "scan_log", { path: lvLog, mode: "text", keyword: "error", case_sensitive: true, rows_limit: 200 });
+  report("区分大小写", r.ok && get(r, "r.result.total_matched") === 0, r.e || "");
+  r = await pcall(f, "log-viewer", "scan_log", { path: lvLog, mode: "text", keyword: "INFO", invert: true, rows_limit: 200 });
+  report("反选过滤", r.ok && get(r, "r.result.total_matched") === 3, r.e || "");
+  r = await pcall(f, "log-viewer", "scan_log", { path: lvLog, mode: "text", keyword: "ERROR", rows_limit: 1 });
+  report("窗口截断标记", r.ok && get(r, "r.result.truncated") === true && (get(r, "r.result.rows") || []).length === 1, r.e || "");
+  r = await pcall(f, "log-viewer", "scan_log", { path: lvLog, mode: "text", keyword: "ERROR", rows_limit: 1, match_offset: 1 });
+  report("分页 offset", r.ok && (get(r, "r.result.rows") || [])[0]?.n === 5 && get(r, "r.result.truncated") === false, r.e || "");
+  r = await pcall(f, "log-viewer", "scan_log", { path: lvLog, mode: "regex", keyword: "([bad", rows_limit: 10 });
+  report("非法正则干净报错", !r.ok && /正则表达式无效/.test(r.e || ""), (r.e || "").slice(0, 70));
+  r = await pcall(f, "log-viewer", "read_lines", { path: lvLog, start: 2, count: 3 });
+  const rl = get(r, "r.rows") || [];
+  report("行号窗口读取", r.ok && rl.length === 3 && rl[0]?.n === 2 && rl[2]?.n === 4 && get(r, "r.total_lines") === 6,
+    r.e || JSON.stringify(rl).slice(0, 60));
+  r = await pcall(f, "log-viewer", "scan_log", { path: lvLong, mode: "text", keyword: "y", rows_limit: 10 });
+  const txt = String((get(r, "r.result.rows") || [])[0]?.text || "");
+  report("超长行截断", r.ok && txt.length < 6000 && txt.includes("超长行已截断"), `len=${txt.length}`);
+  r = await pcall(f, "log-viewer", "list_recent", {});
+  report("最近文件已记录", r.ok && (get(r, "r") || []).some((e) => e.path === lvLog), r.e || "");
+  // 注意：不清空最近列表 —— GUI 场景依赖它；log-viewer.json 由现场备份/还原
+}
+
+/** GUI 场景：重载帧拿最近列表 → 点击文件自动扫描 → 过滤 ERROR → 断言行数 → 双主题截图 */
+async function guiTestLogViewer(main, f) {
+  cur = "log-viewer";
+  if (!lvLog) { skip("log-viewer GUI 场景（临时日志文件未创建）"); return; }
+  await f.eval("location.reload()");
+  f = await reopenFrame("log-viewer");
+  await f.eval(`(() => {
+    const el = [...document.querySelectorAll('.recent-item')].find(x => x.textContent.includes('functest.log'));
+    if (!el) throw new Error('LIST-NOT-READY: 最近列表 3s 内未渲染');
+    el.click();
+  })()`);
+  await sleep(800);
+  await setReact(f, ".filter-input", "ERROR", "HTMLInputElement.prototype", "input");
+  await clickText(f, "扫描");
+  const rows = await waitForSel(f, ".line-row", 10000);
+  report("GUI 扫描：行列表出现", rows, "");
+  const count = (await f.eval("document.querySelectorAll('.line-row').length")) || 0;
+  report("GUI 匹配 2 行（含高亮）", count === 2, `rows=${count}`);
+  const marks = (await f.eval("document.querySelectorAll('.line-text mark').length")) || 0;
+  report("GUI 关键字高亮", marks >= 2, `marks=${marks}`);
+  const stats = String(await f.eval("document.querySelector('.stats-bar')?.textContent || ''"));
+  report("GUI 统计条（总行数/匹配/耗时）", /总行数 6/.test(stats) && /匹配 2/.test(stats), stats.trim());
+  await themeShots(main, f, "log-viewer");
+}
+
+// ── csv-excel：本地临时 CSV 真实链路（无外部依赖）──
+let ceCsv = "";
+
+function ensureCsvFixtures() {
+  ceCsv = path.join(TMP, "csv-excel-fixture.csv");
+  fs.writeFileSync(
+    ceCsv,
+    'id,name,score,note\n1,alice,88.5,\n2,bob,92,"含,逗号"\n3,中文,79,\n',
+    "utf8"
+  );
+}
+
+async function testCsvExcel(f) {
+  cur = "csv-excel";
+  if (!ceCsv) { skip("csv-excel（临时 CSV 未创建）"); return; }
+  // 预览（含分隔符嗅探与引号字段）
+  let r = await pcall(f, "csv-excel", "preview_csv", { path: ceCsv, delimiter: "auto", has_header: true, rows_limit: 10 });
+  const cols = get(r, "r.headers") || [];
+  report("preview_csv 嗅探+解析", r.ok && cols.join(",") === "id,name,score,note" &&
+    (get(r, "r.rows") || []).length === 3 && get(r, "r.delimiter_used") === ",",
+    r.e || JSON.stringify({ cols, rows: (get(r, "r.rows") || []).length }).slice(0, 70));
+  // 引号内逗号不被切断（note 列，index 3）
+  const bobRow = (get(r, "r.rows") || [])[1] || [];
+  report("引号内逗号保持", bobRow[3] === "含,逗号", JSON.stringify(bobRow));
+  // JSON 转换
+  r = await pcall(f, "csv-excel", "csv_to_json", { path: ceCsv, delimiter: ",", has_header: true });
+  const j = JSON.parse(get(r, "r.output") || "[]");
+  report("csv_to_json 对象数组", r.ok && Array.isArray(j) && j.length === 3 && j[0].note === null && j[1].note === "含,逗号",
+    r.e || String(get(r, "r.output")).slice(0, 60));
+  // SQL 转换（转义 + NULL）
+  r = await pcall(f, "csv-excel", "csv_to_sql", { path: ceCsv, table: "wt_import", delimiter: ",", has_header: true });
+  const sqlOut = String(get(r, "r.output") || "");
+  report("csv_to_sql 语句生成", r.ok && sqlOut.includes("INSERT INTO `wt_import`") &&
+    sqlOut.includes("'it''s'") === false && sqlOut.includes("VALUES ('2', 'bob', '92', '含,逗号');"), r.e || sqlOut.slice(0, 80));
+  report("csv_to_sql 空值转 NULL", sqlOut.includes("NULL"), "");
+  // JSON→CSV 往返
+  const jsonSrc = JSON.stringify([{ id: "9", name: "甲,乙", score: "66", note: "" }]);
+  r = await pcall(f, "csv-excel", "json_to_csv", { json: jsonSrc, delimiter: "," });
+  report("json_to_csv 往返", r.ok && String(get(r, "r.output")).includes('"甲,乙"'), r.e || String(get(r, "r.output")));
+  // 拆分（每片 1 行数据）
+  r = await pcall(f, "csv-excel", "split_csv", { path: ceCsv, lines_per_file: 1, has_header: true });
+  const files = get(r, "r.files") || [];
+  report("split_csv 分片数", r.ok && files.length === 3 && get(r, "r.total_data_lines") === 3, `${files.length} 个分片`);
+  let partOk = files.length === 3;
+  if (partOk) {
+    const part1 = fs.readFileSync(files[0], "utf8");
+    partOk = part1.startsWith("id,name,score,note\n") && part1.includes("alice");
+  }
+  report("分片带表头", partOk, partOk ? "" : files[0] ? fs.readFileSync(files[0], "utf8").slice(0, 50) : "无分片文件");
+  // 错误路径
+  r = await pcall(f, "csv-excel", "csv_to_sql", { path: ceCsv, table: "bad-name!", delimiter: ",", has_header: true });
+  report("非法表名拒绝", !r.ok && /表名/.test(r.e || ""), (r.e || "").slice(0, 60));
+  r = await pcall(f, "csv-excel", "preview_csv", { path: path.join(TMP, "no-such.csv"), delimiter: ",", has_header: true });
+  report("文件不存在干净报错", !r.ok && /文件/.test(r.e || ""), (r.e || "").slice(0, 60));
+}
+
+/** GUI 场景：路径输入 → 加载预览 → 断言表格 → 双主题截图 */
+async function guiTestCsvExcel(main, f) {
+  cur = "csv-excel";
+  if (!ceCsv) { skip("csv-excel GUI 场景（临时 CSV 未创建）"); return; }
+  await setReact(f, ".path-input", ceCsv, "HTMLInputElement.prototype", "input");
+  await clickText(f, "加载预览");
+  const table = await waitForSel(f, ".result-table", 10000);
+  report("GUI 预览：结果表格出现", table, "");
+  const headers = String(await f.eval("document.querySelector('.result-table thead')?.textContent || ''"));
+  report("GUI 表头正确", headers.includes("name") && headers.includes("score"), headers.slice(0, 40));
+  const rowCount = (await f.eval("document.querySelectorAll('.result-table tbody tr').length")) || 0;
+  report("GUI 数据行 3 行", rowCount === 3, `rows=${rowCount}`);
+  await themeShots(main, f, "csv-excel");
+}
+
+// ── ssh-session：连接管理 CRUD + 干净错误路径（本机无 sshd，真实执行需手动验证）──
+const SSH_CONN = { name: "E2E-SSH", host: "127.0.0.1", port: 22222, username: "e2e", auth_type: "password", secret: "e2e-pw", key_path: "" };
+
+async function testSshSession(f) {
+  cur = "ssh-session";
+  let r = await pcall(f, "ssh-session", "save_connection", SSH_CONN);
+  const cid = get(r, "r.id");
+  report("save_connection 保存", r.ok && !!cid, r.e || JSON.stringify(r.r).slice(0, 60));
+  r = await pcall(f, "ssh-session", "list_connections", {});
+  const listed = (get(r, "r") || []).find((x) => x.name === SSH_CONN.name);
+  report("list_connections 脱敏", r.ok && !!listed && !JSON.stringify(r.r).includes("e2e-pw"), r.e || "");
+  // 编辑留空 secret = 保留原密文（重存一次 id 相同、secret 为空）
+  r = await pcall(f, "ssh-session", "save_connection", { ...SSH_CONN, id: cid, secret: "" });
+  report("编辑留空凭据保留原密文", r.ok, r.e || "");
+  // 死端口开会话：干净报错（连接失败），且不产生会话
+  r = await pcall(f, "ssh-session", "open_shell", { connection_id: cid });
+  report("死端口开会话干净报错", !r.ok && /连接失败/.test(r.e || "") && !/panicked/i.test(r.e || ""), (r.e || "").slice(0, 80));
+  r = await pcall(f, "ssh-session", "list_shells", {});
+  report("失败开会话不产生会话", r.ok && (get(r, "r") || []).length === 0, `len=${(get(r, "r") || []).length}`);
+  // 私钥文件不存在：干净报错
+  r = await pcall(f, "ssh-session", "save_connection", { name: "E2E-SSH-Key", host: "127.0.0.1", port: 22222, username: "e2e", auth_type: "key", secret: "", key_path: "Z:/no/key" });
+  const kid = get(r, "r.id");
+  if (kid) {
+    r = await pcall(f, "ssh-session", "open_shell", { connection_id: kid });
+    report("私钥缺失干净报错", !r.ok && /私钥文件不存在/.test(r.e || ""), (r.e || "").slice(0, 70));
+    await pcall(f, "ssh-session", "delete_connection", { id: kid });
+  } else {
+    report("私钥缺失干净报错", false, "保存失败");
+  }
+  // 清理
+  if (cid) { const rd = await pcall(f, "ssh-session", "delete_connection", { id: cid }); report("delete_connection 清理", rd.ok, rd.e || ""); }
+  r = await pcall(f, "ssh-session", "list_connections", {});
+  // 机器上可能有用户真实连接：只断言测试自建条目无残留，不断言全列表为空
+  const mine = (get(r, "r") || []).filter((x) => ["E2E-SSH", "E2E-SSH-Key", "GUI-SSH"].includes(x.name));
+  report("清理后无残留测试条目", r.ok && mine.length === 0, `残留=${JSON.stringify(mine.map((x) => x.name))}`);
+}
+
+/** GUI 场景：空表单校验 → 保存连接 → 死端口执行出错误 toast → 双主题截图 */
+async function guiTestSshSession(main, f) {
+  cur = "ssh-session";
+  await clickText(f, "添加");
+  await sleep(400);
+  // 1) 空表单直接保存 → 逐字段 FieldError
+  await clickText(f, "保存", ".wt-modal button");
+  await sleep(300);
+  const fieldErr = (await f.eval("document.querySelectorAll('.wt-field-error').length")) || 0;
+  // 空表单仅名称为空（host/port/username 有合理默认），应有且只有名称错误
+  report("GUI 空表单逐字段校验", fieldErr === 1, `errors=${fieldErr}`);
+  // 2) 填表保存（死端口连接）：行2=主机+端口，行3=用户名，key 行仅 key 认证，末行=密码
+  await setReact(f, ".conn-modal .form-row:nth-child(1) .wt-form-input", "GUI-SSH", "HTMLInputElement.prototype", "input");
+  await setReact(f, ".conn-modal .form-row:nth-child(2) .form-field:nth-child(1) input", "127.0.0.1", "HTMLInputElement.prototype", "input");
+  await setReact(f, ".conn-modal .form-row:nth-child(2) .form-field:nth-child(2) input", "22222", "HTMLInputElement.prototype", "input");
+  await setReact(f, ".conn-modal .form-row:nth-child(3) .wt-form-input", "gui-user", "HTMLInputElement.prototype", "input");
+  await setReact(f, ".conn-modal input[type=password]", "gui-pw", "HTMLInputElement.prototype", "input");
+  await clickText(f, "保存", ".wt-modal button");
+  await sleep(600);
+  const inList = (await f.eval("[...document.querySelectorAll('.conn-item .conn-name')].some(x => x.textContent.includes('GUI-SSH'))")) === true;
+  report("GUI 保存连接出现在列表", inList, "");
+  // 3) 选中连接 → 打开会话 → 死端口错误 toast
+  await f.eval(`(() => {
+    const el = [...document.querySelectorAll('.conn-item')].find(x => x.textContent.includes('GUI-SSH'));
+    if (el) el.click();
+  })()`);
+  await sleep(300);
+  await clickText(f, "打开会话");
+  const errToast = await waitForSel(f, ".wt-toast--error", 20000);
+  report("GUI 死端口开会话出错误 toast", errToast, "");
+  // 4) 清理 GUI 连接
+  await pcall(f, "ssh-session", "delete_connection", {
+    id: ((await pcall(f, "ssh-session", "list_connections", {})).r || []).find((x) => x.name === "GUI-SSH")?.id,
+  });
+  await themeShots(main, f, "ssh-session");
+}
+
 // ── 构建 ──
 function sh0(cmd, cwd) {
   const out = execFileSync(cmd, { cwd, shell: true, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -480,8 +1053,13 @@ const TESTS = {
   "text-diff": testTextDiff, "auth": testAuth, "password-manager": testPasswordManager,
   "db-router": testDbRouter, "db-doc": (f) => testDbDoc(f, mariadbUp), "api-doc": testApiDoc, "k8s-forward": testK8s,
   "redis-client": (f) => testRedis(f, redisUp), "object-storage": testObjectStorage,
-  "crypto-tools": testCryptoTools,
+  "crypto-tools": testCryptoTools, "http-client": testHttpClient,
+  "sql-console": (f) => testSqlConsole(f, mariadbUp),
+  "log-viewer": testLogViewer, "csv-excel": testCsvExcel,
+  "ssh-session": testSshSession,
 };
+// GUI 场景注册：有 UI 交互的插件在此挂接（main=宿主页 CDP，f=插件帧 CDP）；无场景的插件只跑函数链
+const GUI_TESTS = { "http-client": guiTestHttpClient, "sql-console": guiTestSqlConsole, "log-viewer": guiTestLogViewer, "csv-excel": guiTestCsvExcel, "ssh-session": guiTestSshSession };
 let redisUp = false;
 let mariadbUp = false;
 try {
@@ -493,6 +1071,24 @@ try {
   redisUp = await startRedis();
   console.log(mariadbUp ? `  MariaDB 就绪 :${MB_PORT}` : "  MariaDB 不可用（db-doc 跳过真实链路）");
   console.log(redisUp ? `  Redis 就绪 :${REDIS_PORT}` : "  Redis 不可用（redis-client 走错误路径测试）");
+
+  console.log("── 插件部署检查（未安装则自动部署，测后卸载）──");
+  for (const id of ["http-client", "sql-console", "log-viewer", "csv-excel", "ssh-session"]) {
+    try {
+      if (ensurePluginDeployed(id)) {
+        PLUGINS.push(id);
+        backupPluginHistory(id);
+        console.log(`  ${id} 就绪（函数链 + GUI 场景 + 双主题截图）`);
+      } else {
+        console.log(`  ${id} 不可用（DLL/assets 缺失，跳过）`);
+      }
+    } catch (e) {
+      console.log(`  ${id} 部署失败:`, String(e).slice(0, 120));
+    }
+  }
+  await startHttpMock();
+  ensureLogFixtures();
+  ensureCsvFixtures();
 
   console.log("── 启动应用 ──");
   killApp(); await sleep(1500);
@@ -506,6 +1102,8 @@ try {
     try {
       const f = await openPane(main, id);
       await withTimeout(TESTS[id](f), 300000, `test:${id}`);
+      const gui = GUI_TESTS[id];
+      if (gui) await withTimeout(gui(main, f), 180000, `gui:${id}`);
     } catch (e) {
       cur = id; report("测试体异常", false, String(e).slice(0, 120));
     }
@@ -517,6 +1115,15 @@ try {
   killApp();
   if (mariadb) { try { mariadb.kill(); } catch {} await sleep(1500); }
   if (redis) { try { redis.kill(); } catch {} }
+  if (hcMock) { try { hcMock.close(); } catch {} }
+  restoreDeployedPlugins();
+  try { if (lvLog) fs.rmSync(lvLog, { force: true }); } catch {}
+  try { if (lvLong) fs.rmSync(lvLong, { force: true }); } catch {}
+  try { if (ceCsv) fs.rmSync(ceCsv, { force: true }); } catch {}
+  if (!KEEP) {
+    // 分片文件、mariadbd 日志等全部落在 TMP 下，整目录回收
+    try { fs.rmSync(TMP, { recursive: true, force: true }); } catch {}
+  }
   await sleep(800);
   if (!KEEP) {
     try { fs.rmSync(MB_DATA, { recursive: true, force: true }); } catch {}

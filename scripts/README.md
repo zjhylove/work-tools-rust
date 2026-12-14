@@ -45,6 +45,24 @@ bash scripts/build-plugins.sh    # macOS/Linux
 
 ---
 
+## 自动化测试脚本
+
+```bash
+node scripts/e2e-test.mjs                  # 宿主级端到端（沙箱/桥接/主题/剪贴板/迁移，约 6-8 分钟）
+node scripts/plugin-functest.mjs           # 全插件真实链路：函数链 + GUI 场景 + 截图（约 4 分钟）
+node scripts/plugin-functest.mjs --no-build
+```
+
+- **e2e-test.mjs**：备份现场 → 部署全部插件 → CDP 驱动真实应用断言 → 恢复现场
+- **plugin-functest.mjs**：每插件两层测试
+  - `TESTS` 函数链：`pluginAPI.call` → 宿主桥 → DLL 后端的业务断言
+  - `GUI_TESTS` GUI 场景：CDP 驱动真实控件、断言 DOM 与 mock 线上报文、
+    输出亮/暗双主题截图到 `target/functest-shots/` 供视觉复核
+- http-client 为 GUI 场景参考实现（本地 mock，无外网依赖；未安装时自动部署、测后卸载）；
+  为新插件挂 GUI 场景见 `docs/plugin-development.md`「GUI 自动化测试」
+
+---
+
 ## 手动构建单个插件
 
 ```bash

@@ -14,6 +14,7 @@
 8. [创建 manifest.json](#8-创建-manifestjson)
 9. [编译和测试](#9-编译和测试)
 10. [打包 (.wtplugin.zip)](#10-打包-wtpluginzip)
+11. [GUI 自动化测试（CDP 驱动 + 截图）](#11-gui-自动化测试cdp-驱动--截图)
 
 ---
 
@@ -632,6 +633,12 @@ cargo test -p hello-world -- test_greet
 2. 启动开发服务器：`cd tauri-app && npm run tauri dev`
 3. 通过插件市场导入 `.wtplugin.zip` 文件，或手动将文件复制到 `~/.worktools/plugins/hello-world/`
 
+也可以直接跑真实链路自动测试（函数链 + GUI 场景 + 截图，见「GUI 自动化测试」一节）：
+
+```bash
+node scripts/plugin-functest.mjs --no-build
+```
+
 ---
 
 ## 10. 打包 (.wtplugin.zip)
@@ -686,6 +693,59 @@ rm libhello_world.dylib
 ```
 
 安装后文件位于 `~/.worktools/plugins/hello-world/`。
+
+---
+
+## 11. GUI 自动化测试（CDP 驱动 + 截图）
+
+> 函数链断言（`pluginAPI.call` → DLL）发现不了"控件被挤出可视区"这类布局 bug——
+> DOM 断言全过但用户看不到控件。GUI 场景用 CDP 驱动真实控件操作补上这一层。
+> 参考实现：http-client（2026-12 实测抓出宿主样式覆盖导致的布局挤压，见下方「已知坑」）。
+
+### 机制
+
+`scripts/plugin-functest.mjs` 对每个插件跑两层测试：
+
+| 层 | 注册表 | 内容 |
+|---|---|---|
+| 函数链 | `TESTS` | `pluginAPI.call` → 宿主桥 → DLL 后端的业务断言 |
+| GUI 场景 | `GUI_TESTS` | CDP 驱动真实控件 → DOM/线上报文断言 → 双主题截图 |
+
+GUI 场景产出截图到 `target/functest-shots/<plugin-id>-{light,dark}.png`，
+供人工或视觉模型复核（脚本只做客观 DOM 断言，视觉结论以截图为准）。
+
+### 为新插件挂接 GUI 场景
+
+1. 在 `scripts/plugin-functest.mjs` 实现 `async function guiTest<Plugin>(main, f)`：
+   - `main`：宿主窗口 CDP 连接（截图、主题切换）；`f`：插件帧 CDP 连接（控件操作）
+   - `setReact(f, 选择器, 值, 原型, 事件)` 填输入框/下拉框
+   - `clickText(f, 按钮文本, 查找范围)` 点按钮；`waitForSel(f, 选择器, 超时)` 轮询出现
+   - 结尾 `await themeShots(main, f, "<plugin-id>")`（内置等待 3s toast 窗口过后再拍）
+2. 注册到 `GUI_TESTS`：`const GUI_TESTS = { "http-client": guiTestHttpClient, "<plugin-id>": guiTest<Plugin> };`
+3. 主循环自动执行；不挂场景的插件只跑函数链，行为不变
+
+### 网络类插件的确定性测试
+
+不要依赖外网：脚本内起 Node `http.createServer` 本地 mock（参考 `startHttpMock`），
+服务端收到的线上报文（鉴权头/自定义头/请求体）记录在变量里供断言，
+验证"前端填的东西是否真到达服务端"。
+
+### 数据安全约定
+
+GUI 场景产生的持久化数据必须在 `finally` 恢复。参考 `ensurePluginDeployed` /
+`restoreDeployedPlugins`：进入前备份（历史文件 `.functest-bak`），脚本只断言自己创建的条目，
+退出时未安装过则卸载插件并还原注册表，用户既有数据不动。
+
+### 已知坑（实测踩过）
+
+- **宿主样式后置注入**：宿主在插件 index.html 末尾注入 `__wt_host.css`（内嵌
+  plugin-ui.css），其中 `.wt-form-input { width: 100% }` 在插件样式之后加载——
+  插件里对同一元素的单类选择器宽度规则（如 `.method-select { width: 110px }`）
+  同特异性必输，控件被拉满整行、同行控件被挤出可视区（功能不受影响，只有截图能发现）。
+  **插件自定义宽度一律加 `.app` 祖先前缀提升特异性**（如 `.app .method-select`）。
+- **React 受控组件**：`el.value = x` 不触发 onChange，必须调 native setter
+  （`HTMLInputElement.prototype` 的 value descriptor）后派发 `input` 事件——`setReact` 已封装。
+- **toast 遮挡**：`WorkTools.toast` 固定右上角、3s 自动消失，截图断言安排在窗口期之后。
 
 ---
 

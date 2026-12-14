@@ -33,11 +33,14 @@ cd tauri-app && npx tsc --noEmit            # TypeScript 类型检查
 node scripts/e2e-test.mjs                   # 完整流程（构建 → 部署 → 断言 → 恢复现场）
 node scripts/e2e-test.mjs --no-build        # 跳过构建（需已构建过一次）
 
-# 插件功能测试（13 插件逐个真实链路：桥接 + DLL 后端 + 外部服务，约 3 分钟）
+# 插件功能测试（18 插件逐个真实链路：桥接 + DLL 后端 + GUI 场景 + 截图，约 4 分钟）
 node scripts/plugin-functest.mjs            # 完整流程（构建 → 测试 → 清理）
 node scripts/plugin-functest.mjs --no-build # 跳过构建（需已构建过一次）
-# 依赖：便携 MariaDB（db-doc 真实链路）、Redis（redis-client，缺失走错误路径）、
+# 依赖：便携 MariaDB（db-doc/sql-console 真实链路）、Redis（redis-client，缺失走错误路径）、
 # hrms 测试 JAR（api-doc）；均缺失时对应插件自动降级/跳过，不计失败
+# http-client / sql-console / log-viewer / csv-excel / ssh-session 有 GUI 场景（CDP 驱动控件 +
+# DOM 断言 + 亮/暗双主题截图到 target/functest-shots/，未安装时自动部署、测后卸载）；
+# 挂接写法见 docs/plugin-development.md §11
 
 # 构建
 cd tauri-app && npm run tauri build         # 生产构建 (Tauri 主应用)
@@ -64,7 +67,7 @@ work-tools-rust/
 │       ├── config.rs           # 插件配置持久化
 │       ├── paths.rs            # 工作目录路径管理
 │       └── tray.rs             # 系统托盘
-├── plugins/                # 13 个插件 (各有独立 frontend/)
+├── plugins/                # 18 个插件 (各有独立 frontend/)
 │   ├── password-manager/   # 密码管理器 (AES 加密)
 │   ├── json-tools/         # JSON 工具
 │   ├── auth-plugin/        # 双因素验证 (TOTP)
@@ -134,7 +137,7 @@ work-tools-rust/
 - `get_logs` 通过 `iter().rev().filter().take(100)` 避免克隆全部
 - `clear_logs` 清空环形缓冲
 - winit/tao 的 WARN 被过滤到 ERROR 级别，消除事件循环噪音
-- 所有 13 个插件接入 tracing，关键操作有 info/warn/error 日志
+- 所有 18 个插件接入 tracing，关键操作有 info/warn/error 日志
 
 ### 插件系统关键设计
 
@@ -165,7 +168,7 @@ work-tools-rust/
 
 - `tauri-app/` 被 exclude 是因为它包含前端项目 (package.json, node_modules 等)，不在 workspace 的管理范围内
 - `tauri-app/src-tauri/` 作为 Rust crate 仍然是 workspace member
-- `cargo test` 在根目录运行时会测试所有 16 个 workspace members（2 shared + 13 plugins + tauri 主程序）
+- `cargo test` 在根目录运行时会测试所有 21 个 workspace members（2 shared + 18 plugins + tauri 主程序）
 - `cargo check/build` 只编译 workspace members（不包含 tauri-app 前端）
 
 ## 插件开发要点
@@ -196,6 +199,7 @@ work-tools-rust/
 
 **CSS 变量**:
 - 所有颜色必须使用 `var(--xxx)` 设计令牌，禁止硬编码色值（如 `#c82333`、`#666`、`rgba(0,0,0,0.5)`）
+- 插件自定义宽度规则必须加 `.app` 祖先前缀（如 `.app .my-input { width: 110px }`）：宿主注入的 `.wt-form-input { width: 100% }` 在插件样式之后加载，同特异性会覆盖单类选择器，导致控件被拉满、同行控件挤出可视区（DOM 断言发现不了，只有截图能发现）
 - 按钮统一使用：`.wt-btn--primary` / `.wt-btn--secondary` / `.wt-btn--danger` / `.wt-btn--ghost`
 - 模态框统一使用：`.wt-modal-overlay` / `.wt-modal` / `.wt-modal-header` / `.wt-modal-body` / `.wt-modal-footer`
 - 空状态：`.wt-empty-state`
