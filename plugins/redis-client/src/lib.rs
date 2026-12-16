@@ -188,7 +188,7 @@ impl Plugin for RedisClientPlugin {
                         .unwrap_or("127.0.0.1");
                     let port = params.get("port").and_then(|v| v.as_u64()).unwrap_or(6379) as u16;
                     let db = params.get("db").and_then(|v| v.as_i64()).unwrap_or(0);
-                    let cfg = connection::ConnectionConfig {
+                    let mut cfg = connection::ConnectionConfig {
                         id: String::new(),
                         name: format!("{host}:{port}"),
                         color: None,
@@ -199,6 +199,10 @@ impl Plugin for RedisClientPlugin {
                         ssh: parse_optional_struct(&params, "ssh"),
                         cluster: parse_optional_struct(&params, "cluster"),
                     };
+                    // 快速连接传明文密码，与 save_connection 同样归一化
+                    if let Some(s) = cfg.ssh.as_mut() {
+                        s.normalize();
+                    }
                     (cfg, opt_str(&params, "password"))
                 };
 

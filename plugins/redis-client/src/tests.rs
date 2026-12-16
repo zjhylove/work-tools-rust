@@ -59,7 +59,7 @@ fn test_connect_params() -> serde_json::Value {
                 "username": env_or("REDIS_SSH_USER", "lbscheck"),
                 "auth": {
                     "type": "password",
-                    "password_obfuscated": crate::hex::obfuscate(&ssh_password),
+                    "password_obfuscated": ssh_password.clone(),
                 },
                 "timeout_secs": 10,
             }
