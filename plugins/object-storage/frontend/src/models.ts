@@ -18,4 +18,6 @@ export interface ObjectInfo {
 export interface ListObjectsResult {
   objects: ObjectInfo[];
   prefixes: string[];
+  /** 目录条目超过单次聚合上限时为 true，列表可能不完整 */
+  truncated?: boolean;
 }

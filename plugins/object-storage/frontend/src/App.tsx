@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import './App.css';
 import type { ConnectionConfig, ObjectInfo, ListObjectsResult } from './models';
 
@@ -36,6 +36,9 @@ function App() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState('');
   const [showDeleteConnConfirm, setShowDeleteConnConfirm] = useState(false);
+  const [truncated, setTruncated] = useState(false);
+  // 请求序号守卫：快速切换目录/连接时丢弃过期响应，避免旧列表覆盖新目录
+  const listSeqRef = useRef(0);
 
   // Escape 关闭确认弹窗
   useEffect(() => {
@@ -96,6 +99,7 @@ function App() {
 
   const loadObjects = async (connId: string, bucket: string, prefix: string) => {
     if (!bucket || !connId) return;
+    const seq = ++listSeqRef.current;
     setLoading(true);
     try {
       const result = (await api('list_objects', {
@@ -103,16 +107,24 @@ function App() {
         bucket,
         prefix,
         delimiter: '/',
-        max_keys: 200,
+        max_keys: 1000,
       })) as ListObjectsResult;
 
+      // 过滤"目录占位对象"（与当前前缀同名的 0 字节对象，进入该目录时会多出一行空名）
+      const visible = result.objects.filter((o) => !(o.is_dir && o.key === prefix && prefix !== ''));
       const dirs: ObjectInfo[] = result.prefixes.map((p) => ({
         key: p, size: 0, last_modified: '', etag: '', is_dir: true,
       }));
-      setObjects([...dirs, ...result.objects]);
+      const merged = [...dirs, ...visible];
+      if (seq === listSeqRef.current) {
+        setObjects(merged);
+        setTruncated(!!result.truncated);
+      }
     } catch (e) {
-      WorkTools.toast.error('列举对象失败: ' + (e as Error).message);
-    } finally { setLoading(false); }
+      if (seq === listSeqRef.current) WorkTools.toast.error('列举对象失败: ' + (e as Error).message);
+    } finally {
+      if (seq === listSeqRef.current) setLoading(false);
+    }
   };
 
   const handleRefresh = async () => {
@@ -379,11 +391,11 @@ function App() {
                     <tr><th>名称</th><th style={{ width: 100 }}>大小</th><th style={{ width: 180 }}>修改时间</th><th style={{ width: 100 }}>操作</th></tr>
                   </thead>
                   <tbody>
-                    {filteredObjects.map((o, i) => (
+                    {filteredObjects.map((o) => (
                       <tr key={o.key}>
                         <td>
-                          {o.is_dir ? <span className="obj-link" onClick={() => handleNavigate(o.key)}>{o.key.replace(currentPrefix, '')}</span>
-                            : <span>{o.key.replace(currentPrefix, '')}</span>}
+                          {o.is_dir ? <span className="obj-link" onClick={() => handleNavigate(o.key)}>{o.key.slice(currentPrefix.length).replace(/\/$/, '') || '/'}</span>
+                            : <span>{o.key.slice(currentPrefix.length)}</span>}
                         </td>
                         <td>{o.is_dir ? '-' : formatSize(o.size)}</td>
                         <td>{o.last_modified ? new Date(o.last_modified).toLocaleString('zh-CN') : ''}</td>
@@ -394,6 +406,7 @@ function App() {
                       </tr>
                     ))}
                     {filteredObjects.length === 0 && !loading && <tr><td colSpan={4} className="empty-tip">暂无文件</td></tr>}
+                    {truncated && filteredObjects.length > 0 && <tr><td colSpan={4} className="empty-tip">结果超过单次上限，列表可能不完整，可用搜索缩小范围</td></tr>}
                   </tbody>
                 </table>
               </div>

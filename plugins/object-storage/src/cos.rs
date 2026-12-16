@@ -1,8 +1,11 @@
 use crate::models::{BucketInfo, ObjectInfo};
 use crate::provider::{self, HmacSha1, ObjectStoreProvider};
 use anyhow::Result;
-use hmac::Mac;
+
+/// 单次列举聚合上限（防止超长目录占住宿主 30s 调用管线）
+const LIST_MAX_ITEMS: usize = 20000;
 use hmac::KeyInit;
+use hmac::Mac;
 
 pub struct CosClient {
     access_key: String,
@@ -88,6 +91,7 @@ impl ObjectStoreProvider for CosClient {
         parse_list_buckets(&body)
     }
 
+    /// 单次列举聚合上限（防止超长目录占住宿主 30s 调用管线）
     fn list_objects(
         &self,
         bucket: &str,
@@ -95,30 +99,48 @@ impl ObjectStoreProvider for CosClient {
         prefix: &str,
         delimiter: Option<&str>,
         max_keys: Option<u32>,
-    ) -> Result<(Vec<ObjectInfo>, Vec<String>)> {
+    ) -> Result<(Vec<ObjectInfo>, Vec<String>, bool)> {
         let host = format!("{}.{}", bucket, self.endpoint_suffix);
-        let mut query = format!(
-            "prefix={}&max-keys={}",
-            provider::urlenc(prefix),
-            max_keys.unwrap_or(1000)
-        );
-        if let Some(d) = delimiter {
-            query.push_str(&format!("&delimiter={}", provider::urlenc(d)));
-        }
-        let auth = self.sign("GET", "/");
+        let page = max_keys.unwrap_or(1000).min(1000);
+        let mut objects = Vec::new();
+        let mut prefixes: Vec<String> = Vec::new();
+        let mut marker = String::new();
+        loop {
+            let mut query = format!("prefix={}&max-keys={}", provider::urlenc(prefix), page);
+            if let Some(d) = delimiter {
+                query.push_str(&format!("&delimiter={}", provider::urlenc(d)));
+            }
+            if !marker.is_empty() {
+                query.push_str(&format!("&marker={}", provider::urlenc(&marker)));
+            }
+            let auth = self.sign("GET", "/");
 
-        let resp = self
-            .client
-            .get(format!("https://{}?{}", host, query))
-            .header("Authorization", &auth)
-            .header("Host", &host)
-            .send()?;
-        let status = resp.status();
-        let body = resp.text().unwrap_or_default();
-        if !status.is_success() {
-            anyhow::bail!("列举对象 HTTP {}: {}", status, body);
+            let resp = self
+                .client
+                .get(format!("https://{}?{}", host, query))
+                .header("Authorization", &auth)
+                .header("Host", &host)
+                .send()?;
+            let status = resp.status();
+            let body = resp.text().unwrap_or_default();
+            if !status.is_success() {
+                anyhow::bail!("列举对象 HTTP {}: {}", status, body);
+            }
+            let (mut page_objects, mut page_prefixes, next, more) = parse_list_objects(&body)?;
+            objects.append(&mut page_objects);
+            prefixes.append(&mut page_prefixes);
+            if !more || objects.len() + prefixes.len() >= LIST_MAX_ITEMS {
+                return Ok((objects, prefixes, more));
+            }
+            // COS 截断时返回 NextMarker；缺失时退化用最后一条条目续页
+            marker = next
+                .or_else(|| objects.last().map(|o| o.key.clone()))
+                .or_else(|| prefixes.last().cloned())
+                .unwrap_or_default();
+            if marker.is_empty() {
+                return Ok((objects, prefixes, false));
+            }
         }
-        parse_list_objects(&body)
     }
 
     fn get_object(&self, bucket: &str, _region: &str, key: &str) -> Result<Vec<u8>> {
@@ -270,7 +292,7 @@ fn parse_list_buckets(xml: &str) -> Result<Vec<BucketInfo>> {
     Ok(buckets)
 }
 
-fn parse_list_objects(xml: &str) -> Result<(Vec<ObjectInfo>, Vec<String>)> {
+fn parse_list_objects(xml: &str) -> Result<(Vec<ObjectInfo>, Vec<String>, Option<String>, bool)> {
     let mut objects = Vec::new();
     let mut prefixes = Vec::new();
     let mut in_contents = false;
@@ -279,9 +301,22 @@ fn parse_list_objects(xml: &str) -> Result<(Vec<ObjectInfo>, Vec<String>)> {
     let mut size: u64 = 0;
     let mut lm = String::new();
     let mut etag = String::new();
+    let mut truncated = false;
+    let mut next_marker: Option<String> = None;
 
     for line in xml.lines() {
         let t = line.trim();
+        if t.starts_with("<IsTruncated>") {
+            truncated = provider::strip_tag(t, "IsTruncated") == "true";
+            continue;
+        }
+        if t.starts_with("<NextMarker>") {
+            let m = provider::strip_tag(t, "NextMarker");
+            if !m.is_empty() {
+                next_marker = Some(m);
+            }
+            continue;
+        }
         if t == "<Contents>" {
             in_contents = true;
             key.clear();
@@ -327,5 +362,5 @@ fn parse_list_objects(xml: &str) -> Result<(Vec<ObjectInfo>, Vec<String>)> {
             prefixes.push(provider::strip_tag(t, "Prefix"));
         }
     }
-    Ok((objects, prefixes))
+    Ok((objects, prefixes, next_marker, truncated))
 }

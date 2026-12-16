@@ -75,7 +75,10 @@ impl ObjectStoragePlugin {
             }
             data.enc_version = 1;
             Self::save_data(&data)?;
-            tracing::info!(count = data.connections.len(), "云存储密钥已迁移到主密钥加密");
+            tracing::info!(
+                count = data.connections.len(),
+                "云存储密钥已迁移到主密钥加密"
+            );
         }
         Ok(data)
     }
@@ -306,14 +309,20 @@ impl Plugin for ObjectStoragePlugin {
                             .get("max_keys")
                             .and_then(|v| v.as_u64())
                             .map(|v| v as u32);
-                        let (objects, prefixes) = provider.list_objects(
+                        let (objects, prefixes, truncated) = provider.list_objects(
                             bucket,
                             &conn.region,
                             prefix,
                             delimiter,
                             max_keys,
                         )?;
-                        Ok(serde_json::json!({ "objects": objects, "prefixes": prefixes }))
+                        tracing::debug!(
+                            %bucket, prefix, objects = objects.len(), prefixes = prefixes.len(),
+                            truncated, "列举对象完成"
+                        );
+                        Ok(serde_json::json!({
+                            "objects": objects, "prefixes": prefixes, "truncated": truncated
+                        }))
                     }
                     "get_object_info" => {
                         let bucket = Self::get_connection_param(&params, "bucket")?;

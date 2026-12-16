@@ -1,9 +1,12 @@
 use crate::models::{BucketInfo, ObjectInfo};
 use crate::provider::{self, HmacSha1, ObjectStoreProvider};
 use anyhow::Result;
+
+/// 单次列举聚合上限（防止超长目录占住宿主 30s 调用管线）
+const LIST_MAX_ITEMS: usize = 20000;
 use base64::Engine;
-use hmac::Mac;
 use hmac::KeyInit;
+use hmac::Mac;
 
 pub struct OssClient {
     access_key: String,
@@ -106,33 +109,51 @@ impl ObjectStoreProvider for OssClient {
         prefix: &str,
         delimiter: Option<&str>,
         max_keys: Option<u32>,
-    ) -> Result<(Vec<ObjectInfo>, Vec<String>)> {
+    ) -> Result<(Vec<ObjectInfo>, Vec<String>, bool)> {
         let host = self.bucket_host(bucket, region);
-        let date = Self::date_rfc2822();
-        let mut query = format!(
-            "prefix={}&max-keys={}",
-            provider::urlenc(prefix),
-            max_keys.unwrap_or(1000)
-        );
-        if let Some(d) = delimiter {
-            query.push_str(&format!("&delimiter={}", provider::urlenc(d)));
-        }
-        let resource = format!("/{}/", bucket);
-        let auth = self.auth_header("GET", &date, &resource);
+        let page = max_keys.unwrap_or(1000).min(1000);
+        let mut objects = Vec::new();
+        let mut prefixes: Vec<String> = Vec::new();
+        let mut marker = String::new();
+        loop {
+            let date = Self::date_rfc2822();
+            let mut query = format!("prefix={}&max-keys={}", provider::urlenc(prefix), page);
+            if let Some(d) = delimiter {
+                query.push_str(&format!("&delimiter={}", provider::urlenc(d)));
+            }
+            if !marker.is_empty() {
+                query.push_str(&format!("&marker={}", provider::urlenc(&marker)));
+            }
+            let resource = format!("/{}/", bucket);
+            let auth = self.auth_header("GET", &date, &resource);
 
-        let resp = self
-            .client
-            .get(format!("https://{}?{}", host, query))
-            .header("Authorization", &auth)
-            .header("Date", &date)
-            .header("Host", &host)
-            .send()?;
-        let status = resp.status();
-        let body = resp.text().unwrap_or_default();
-        if !status.is_success() {
-            anyhow::bail!("列举对象 HTTP {}: {}", status, body);
+            let resp = self
+                .client
+                .get(format!("https://{}?{}", host, query))
+                .header("Authorization", &auth)
+                .header("Date", &date)
+                .header("Host", &host)
+                .send()?;
+            let status = resp.status();
+            let body = resp.text().unwrap_or_default();
+            if !status.is_success() {
+                anyhow::bail!("列举对象 HTTP {}: {}", status, body);
+            }
+            let (mut page_objects, mut page_prefixes, next, more) = parse_list_objects(&body)?;
+            objects.append(&mut page_objects);
+            prefixes.append(&mut page_prefixes);
+            if !more || objects.len() + prefixes.len() >= LIST_MAX_ITEMS {
+                return Ok((objects, prefixes, more));
+            }
+            // OSS 指定 delimiter 时返回 NextMarker；缺失时退化用最后一条条目续页
+            marker = next
+                .or_else(|| objects.last().map(|o| o.key.clone()))
+                .or_else(|| prefixes.last().cloned())
+                .unwrap_or_default();
+            if marker.is_empty() {
+                return Ok((objects, prefixes, false));
+            }
         }
-        parse_list_objects(&body)
     }
 
     fn get_object(&self, bucket: &str, region: &str, key: &str) -> Result<Vec<u8>> {
@@ -302,7 +323,7 @@ fn parse_list_buckets(xml: &str) -> Result<Vec<BucketInfo>> {
     Ok(buckets)
 }
 
-fn parse_list_objects(xml: &str) -> Result<(Vec<ObjectInfo>, Vec<String>)> {
+fn parse_list_objects(xml: &str) -> Result<(Vec<ObjectInfo>, Vec<String>, Option<String>, bool)> {
     let mut objects = Vec::new();
     let mut prefixes = Vec::new();
     let mut in_contents = false;
@@ -311,9 +332,22 @@ fn parse_list_objects(xml: &str) -> Result<(Vec<ObjectInfo>, Vec<String>)> {
     let mut size: u64 = 0;
     let mut lm = String::new();
     let mut etag = String::new();
+    let mut truncated = false;
+    let mut next_marker: Option<String> = None;
 
     for line in xml.lines() {
         let t = line.trim();
+        if t.starts_with("<IsTruncated>") {
+            truncated = provider::strip_tag(t, "IsTruncated") == "true";
+            continue;
+        }
+        if t.starts_with("<NextMarker>") {
+            let m = provider::strip_tag(t, "NextMarker");
+            if !m.is_empty() {
+                next_marker = Some(m);
+            }
+            continue;
+        }
         if t == "<Contents>" {
             in_contents = true;
             key.clear();
@@ -359,7 +393,7 @@ fn parse_list_objects(xml: &str) -> Result<(Vec<ObjectInfo>, Vec<String>)> {
             prefixes.push(provider::strip_tag(t, "Prefix"));
         }
     }
-    Ok((objects, prefixes))
+    Ok((objects, prefixes, next_marker, truncated))
 }
 
 #[cfg(test)]
@@ -393,6 +427,12 @@ mod tests {
     fn test_parse_list_objects() {
         let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
 <ListBucketResult>
+  <Name>bucket-a</Name>
+  <Prefix></Prefix>
+  <Marker></Marker>
+  <MaxKeys>1000</MaxKeys>
+  <Delimiter>/</Delimiter>
+  <IsTruncated>false</IsTruncated>
   <Contents>
     <Key>file1.txt</Key>
     <Size>1024</Size>
@@ -403,12 +443,51 @@ mod tests {
     <Prefix>dir1/</Prefix>
   </CommonPrefixes>
 </ListBucketResult>"#;
-        let (objects, prefixes) = parse_list_objects(xml).unwrap();
+        let (objects, prefixes, marker, truncated) = parse_list_objects(xml).unwrap();
         assert_eq!(objects.len(), 1);
         assert_eq!(objects[0].key, "file1.txt");
         assert_eq!(objects[0].size, 1024);
         assert_eq!(prefixes.len(), 1);
         assert_eq!(prefixes[0], "dir1/");
+        assert!(marker.is_none());
+        assert!(!truncated);
+    }
+
+    #[test]
+    fn test_parse_truncated_with_next_marker() {
+        let xml = r#"<ListBucketResult>
+  <IsTruncated>true</IsTruncated>
+  <NextMarker>logs/2024/12/</NextMarker>
+  <Contents>
+    <Key>logs/2024/11/a.log</Key>
+    <Size>1</Size>
+    <LastModified>2024-12-01T00:00:00Z</LastModified>
+    <ETag>"x"</ETag>
+  </Contents>
+  <CommonPrefixes>
+    <Prefix>logs/2024/12/</Prefix>
+  </CommonPrefixes>
+</ListBucketResult>"#;
+        let (objects, prefixes, marker, truncated) = parse_list_objects(xml).unwrap();
+        assert!(truncated);
+        assert_eq!(marker.as_deref(), Some("logs/2024/12/"));
+        assert_eq!(objects.len(), 1);
+        assert_eq!(prefixes, vec!["logs/2024/12/".to_string()]);
+    }
+
+    #[test]
+    fn test_parse_key_with_xml_entities() {
+        let xml = r#"<ListBucketResult>
+  <IsTruncated>false</IsTruncated>
+  <Contents>
+    <Key>a&amp;b &lt;v1&gt;.txt</Key>
+    <Size>5</Size>
+    <LastModified>2024-01-15T10:00:00Z</LastModified>
+    <ETag>"e"</ETag>
+  </Contents>
+</ListBucketResult>"#;
+        let (objects, _, _, _) = parse_list_objects(xml).unwrap();
+        assert_eq!(objects[0].key, "a&b <v1>.txt");
     }
 
     #[test]

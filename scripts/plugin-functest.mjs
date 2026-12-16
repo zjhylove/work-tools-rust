@@ -490,7 +490,12 @@ async function testRedis(f, serverUp) {
 }
 async function testObjectStorage(f) {
   cur = "object-storage";
-  let r = await pcall(f, "object-storage", "add_connection", { provider: "aliyun", name: "e2e-oss", access_key: "e2e-ak", secret_key: "e2e-sk", region: "cn-hangzhou", bucket: "e2e-bucket" });
+  // 自愈：清掉此前中断运行残留的 e2e-oss 假连接（崩溃/超时会让下方的收尾清理跳过）
+  let r = await pcall(f, "object-storage", "list_connections", {});
+  for (const c of (get(r, "r") || [])) {
+    if (c.name === "e2e-oss") await pcall(f, "object-storage", "delete_connection", { id: c.id });
+  }
+  r = await pcall(f, "object-storage", "add_connection", { provider: "aliyun", name: "e2e-oss", access_key: "e2e-ak", secret_key: "e2e-sk", region: "cn-hangzhou", bucket: "e2e-bucket" });
   const oid = get(r, "r.id");
   report("add_connection 保存(密钥加密)", r.ok && !!oid, r.e || "");
   r = await pcall(f, "object-storage", "list_connections", {});

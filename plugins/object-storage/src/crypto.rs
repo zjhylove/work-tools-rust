@@ -120,14 +120,20 @@ mod tests {
         let legacy = xor_encrypt("LTAI-secret");
         let migrated = migrate_with_seed(MASTER, &legacy).unwrap();
         assert_ne!(migrated, legacy);
-        assert_eq!(crypto::decrypt_with_seed(MASTER, &migrated).unwrap(), "LTAI-secret");
+        assert_eq!(
+            crypto::decrypt_with_seed(MASTER, &migrated).unwrap(),
+            "LTAI-secret"
+        );
     }
 
     #[test]
     fn migrate_from_legacy_gcm() {
         let legacy = crypto::encrypt_with_seed(LEGACY, "sk-value").unwrap();
         let migrated = migrate_with_seed(MASTER, &legacy).unwrap();
-        assert_eq!(crypto::decrypt_with_seed(MASTER, &migrated).unwrap(), "sk-value");
+        assert_eq!(
+            crypto::decrypt_with_seed(MASTER, &migrated).unwrap(),
+            "sk-value"
+        );
     }
 
     #[test]
@@ -139,7 +145,10 @@ mod tests {
     #[test]
     fn migrate_from_v1_plaintext_fallback() {
         let migrated = migrate_with_seed(MASTER, "plain-ak").unwrap();
-        assert_eq!(crypto::decrypt_with_seed(MASTER, &migrated).unwrap(), "plain-ak");
+        assert_eq!(
+            crypto::decrypt_with_seed(MASTER, &migrated).unwrap(),
+            "plain-ak"
+        );
     }
 
     #[test]
