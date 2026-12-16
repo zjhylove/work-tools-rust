@@ -274,6 +274,13 @@ export default function TabK8sForward() {
           <span className={`status-dot ${kstatus.logged_in ? "online" : "offline"}`}></span>
           {kstatus.logged_in ? `已登录 → ${kstatus.username}@${kstatus.url}` : "未登录"}
         </div>
+        {!kstatus.logged_in && (
+          <div className="wt-empty-state kuboard-guide" style={{padding:"20px 16px",marginTop:8}}>
+            <div>首次使用，三步开启服务转发：</div>
+            <div>① 填写上方 Kuboard 地址并登录（支持 MFA）→ ② 选择集群与命名空间 → ③ 在服务列表点击「转发」，
+            通过 SSH 隧道将节点 NodePort 映射到本地</div>
+          </div>
+        )}
       </div>
 
       {mfaRequired && (

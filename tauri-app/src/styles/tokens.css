@@ -29,6 +29,7 @@
   --bg-secondary: #f8f9fa;
   --bg-tertiary: #f1f3f5;
   --hover-bg: rgba(0, 0, 0, 0.04);
+  --overlay: rgba(0, 0, 0, 0.45);
 
   /* ── 文字 ───────────────────────────── */
   --text-primary: #1b1c1d;
@@ -114,6 +115,7 @@
   --bg-secondary: #25262b;
   --bg-tertiary: #2c2e33;
   --hover-bg: rgba(255, 255, 255, 0.05);
+  --overlay: rgba(0, 0, 0, 0.6);
 
   --text-primary: #e5e7eb;
   --text-secondary: #9ca3af;

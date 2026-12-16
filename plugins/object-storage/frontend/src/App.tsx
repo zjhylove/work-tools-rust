@@ -400,8 +400,15 @@ function App() {
             </>
           ) : (
             <div className="empty-state">
+              <div className="empty-icon">☁️</div>
               <div className="empty-title">开始使用对象存储</div>
               <div className="empty-desc">添加云服务连接，浏览和管理您的 OSS/COS 文件</div>
+              <button
+                className="wt-btn wt-btn--primary empty-action"
+                onClick={() => { setEditingConnId(null); setConnForm(EMPTY_FORM); setShowForm(true); }}
+              >
+                + 添加连接
+              </button>
             </div>
           )}
           {loading && <div className="loading">加载中...</div>}

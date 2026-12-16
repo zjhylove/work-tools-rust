@@ -1,10 +1,5 @@
+import type { ChangeEvent } from 'react';
 import './Toolbar.css';
-
-interface DiffStats {
-  additions: number;
-  deletions: number;
-  modifications: number;
-}
 
 interface ToolbarProps {
   originalFileName: string;
@@ -12,7 +7,10 @@ interface ToolbarProps {
   onOpenOriginal: () => void;
   onOpenModified: () => void;
   onSwap: () => void;
-  stats?: DiffStats;
+  ignoreWhitespace: boolean;
+  ignoreCase: boolean;
+  onToggleIgnoreWhitespace: (checked: boolean) => void;
+  onToggleIgnoreCase: (checked: boolean) => void;
 }
 
 export function Toolbar({
@@ -21,7 +19,10 @@ export function Toolbar({
   onOpenOriginal,
   onOpenModified,
   onSwap,
-  stats
+  ignoreWhitespace,
+  ignoreCase,
+  onToggleIgnoreWhitespace,
+  onToggleIgnoreCase
 }: ToolbarProps) {
   return (
     <div className="toolbar">
@@ -36,30 +37,6 @@ export function Toolbar({
         <span className="filename">{originalFileName || '未选择'}</span>
       </button>
 
-      {/* 中间统计信息 */}
-      {stats && (stats.additions > 0 || stats.deletions > 0 || stats.modifications > 0) && (
-        <div className="stats-info">
-          {stats.additions > 0 && (
-            <span className="stat-item added">
-              <span className="count">+{stats.additions}</span>
-              <span>新增</span>
-            </span>
-          )}
-          {stats.deletions > 0 && (
-            <span className="stat-item removed">
-              <span className="count">-{stats.deletions}</span>
-              <span>删除</span>
-            </span>
-          )}
-          {stats.modifications > 0 && (
-            <span className="stat-item modified">
-              <span className="count">~{stats.modifications}</span>
-              <span>修改</span>
-            </span>
-          )}
-        </div>
-      )}
-
       {/* 交换两侧 */}
       <button
         onClick={onSwap}
@@ -69,6 +46,24 @@ export function Toolbar({
       >
         ⇄
       </button>
+
+      {/* 比较选项 */}
+      <label className="toolbar-option" title="比较前去除行尾空白并压缩连续空白">
+        <input
+          type="checkbox"
+          checked={ignoreWhitespace}
+          onChange={(e: ChangeEvent<HTMLInputElement>) => onToggleIgnoreWhitespace(e.target.checked)}
+        />
+        <span>忽略空白</span>
+      </label>
+      <label className="toolbar-option" title="比较前将文本统一转为小写">
+        <input
+          type="checkbox"
+          checked={ignoreCase}
+          onChange={(e: ChangeEvent<HTMLInputElement>) => onToggleIgnoreCase(e.target.checked)}
+        />
+        <span>忽略大小写</span>
+      </label>
 
       {/* 右侧文件选择 */}
       <button

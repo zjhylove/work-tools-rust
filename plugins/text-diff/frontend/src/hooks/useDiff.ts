@@ -110,6 +110,13 @@ export function useDiff(
     const preprocessedOriginal = preprocessText(debouncedOriginal);
     const preprocessedModified = preprocessText(debouncedModified);
 
+    // 归一化只用于比较决策；行内容展示仍用原文。
+    // 归一化是按行的变换（不改行数与顺序），可按下标把 diff 结果映射回原文行。
+    const originalTexts = debouncedOriginal.split('\n');
+    const modifiedTexts = debouncedModified.split('\n');
+    let originalIdx = 0;
+    let modifiedIdx = 0;
+
     // 使用 diffLines 进行行级对比
     const changes = diffLines(preprocessedOriginal, preprocessedModified);
 
@@ -134,11 +141,13 @@ export function useDiff(
       if (part.removed) {
         // 删除的行：只在左侧显示
         lines.forEach((line) => {
+          const text = originalTexts[originalIdx] ?? line;
+          originalIdx++;
           newOriginalLines.push({
-            content: line,
+            content: text,
             type: 'delete',
             lineNumber: originalLineNum++,
-            chars: [{ value: line, removed: true }] // 整行标记为删除
+            chars: [{ value: text, removed: true }] // 整行标记为删除
           });
           // 右侧不添加占位符
         });
@@ -146,12 +155,14 @@ export function useDiff(
       } else if (part.added) {
         // 新增的行：只在右侧显示
         lines.forEach((line) => {
+          const text = modifiedTexts[modifiedIdx] ?? line;
+          modifiedIdx++;
           // 左侧不添加占位符
           newModifiedLines.push({
-            content: line,
+            content: text,
             type: 'insert',
             lineNumber: modifiedLineNum++,
-            chars: [{ value: line, added: true }] // 整行标记为新增
+            chars: [{ value: text, added: true }] // 整行标记为新增
           });
         });
         additions += lines.length;
@@ -159,12 +170,12 @@ export function useDiff(
         // 相同的行：两侧都显示
         lines.forEach((line) => {
           newOriginalLines.push({
-            content: line,
+            content: originalTexts[originalIdx++] ?? line,
             type: 'equal',
             lineNumber: originalLineNum++
           });
           newModifiedLines.push({
-            content: line,
+            content: modifiedTexts[modifiedIdx++] ?? line,
             type: 'equal',
             lineNumber: modifiedLineNum++
           });

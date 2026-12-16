@@ -44,6 +44,12 @@ export default function App() {
   const [connections, setConnections] = useState<SshConnection[]>([]);
   const [activeId, setActiveId] = useState('');
   const [history, setHistory] = useState<CommandHistoryEntry[]>([]);
+  // 历史面板折叠（持久化；默认收起，让终端区聚焦）
+  const [histOpen, setHistOpen] = useState(() => { try { return localStorage.getItem('wt_hist_open_ssh') === '1'; } catch { return false; } });
+  const toggleHist = () => setHistOpen((v) => { const nv = !v; try { localStorage.setItem('wt_hist_open_ssh', nv ? '1' : '0'); } catch { /* 沙箱 iframe 无存储权限 */ } return nv; });
+  // 连接面板折叠（持久化；默认展开）
+  const [connOpen, setConnOpen] = useState(() => { try { return localStorage.getItem('wt_conn_open_ssh') !== '0'; } catch { return true; } });
+  const toggleConn = () => setConnOpen((v) => { const nv = !v; try { localStorage.setItem('wt_conn_open_ssh', nv ? '1' : '0'); } catch { /* 沙箱 iframe 无存储权限 */ } return nv; });
 
   const [timeoutSec, setTimeoutSec] = useState(25);
   const [cwd, setCwd] = useState('~');
@@ -439,8 +445,11 @@ export default function App() {
   return (
     <div className="app">
       {/* ── 左：连接管理 ── */}
-      <aside className="conn-panel">
+      <aside className={`conn-panel${connOpen ? '' : ' collapsed'}`}>
         <div className="panel-header">
+          <button className="hist-toggle" title={connOpen ? '收起连接面板' : '展开连接面板'} onClick={toggleConn}>
+            {connOpen ? '▾' : '▸'}
+          </button>
           <span>连接</span>
           <button className="wt-btn wt-btn--secondary wt-btn--sm" onClick={openAdd}>
             + 添加
@@ -575,8 +584,11 @@ export default function App() {
       </main>
 
       {/* ── 右：命令历史 ── */}
-      <aside className="history-panel">
+      <aside className={`history-panel${histOpen ? '' : ' collapsed'}`}>
         <div className="panel-header">
+          <button className="hist-toggle" title={histOpen ? '收起历史' : '展开历史'} onClick={toggleHist}>
+            {histOpen ? '▾' : '▸'}
+          </button>
           <span>命令历史</span>
           <button className="wt-btn wt-btn--ghost wt-btn--sm" onClick={handleClearHistory} disabled={history.length === 0}>
             清空

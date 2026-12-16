@@ -28,7 +28,7 @@
   color: var(--text-inverse);
   border-color: var(--accent);
   transform: translateY(-1px);
-  box-shadow: 0 3px 6px rgba(0, 122, 255, 0.25);
+  box-shadow: 0 3px 6px color-mix(in srgb, var(--accent) 25%, transparent);
 }
 
 .file-picker-button button:active:not(:disabled) {
@@ -60,7 +60,7 @@
   color: var(--text-inverse);
   font-size: 12px;
   border-radius: 4px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  box-shadow: var(--shadow-md);
   z-index: 1000;
   animation: slideDown 0.3s ease;
   white-space: nowrap;

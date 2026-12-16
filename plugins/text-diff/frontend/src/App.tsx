@@ -19,6 +19,10 @@ function App() {
   const [originalText, setOriginalText] = useState('');
   const [modifiedText, setModifiedText] = useState('');
 
+  // 比较选项
+  const [ignoreWhitespace, setIgnoreWhitespace] = useState(false);
+  const [ignoreCase, setIgnoreCase] = useState(false);
+
   // 文件名
   const [originalFileName, setOriginalFileName] = useState<string>('');
   const [modifiedFileName, setModifiedFileName] = useState<string>('');
@@ -29,9 +33,10 @@ function App() {
 
   // 计算差异 (useDiff内部已有防抖，无需在外层再加)
   const diffResult = useDiff(originalText, modifiedText, {
-    ignoreWhitespace: false,
-    ignoreCase: false
+    ignoreWhitespace,
+    ignoreCase
   });
+  const stats = diffResult.stats;
 
   // 使用原生文件选择器 (替代 prompt())
   const handleOriginalFileChange = useCallback((e: ChangeEvent<HTMLInputElement>) => {
@@ -91,7 +96,10 @@ function App() {
         onOpenOriginal={() => originalFileInputRef.current?.click()}
         onOpenModified={() => modifiedFileInputRef.current?.click()}
         onSwap={handleSwap}
-        stats={diffResult.stats}
+        ignoreWhitespace={ignoreWhitespace}
+        ignoreCase={ignoreCase}
+        onToggleIgnoreWhitespace={setIgnoreWhitespace}
+        onToggleIgnoreCase={setIgnoreCase}
       />
 
       {/* 隐藏的文件输入 */}
@@ -131,9 +139,17 @@ function App() {
         />
       </div>
 
-      {/* 底部状态栏 */}
+      {/* 底部差异统计条 */}
       <div className="status-bar">
-        文本比对
+        {stats.additions > 0 || stats.deletions > 0 || stats.modifications > 0 ? (
+          <>
+            <span className="stat added">+{stats.additions} 新增</span>
+            <span className="stat removed">-{stats.deletions} 删除</span>
+            <span className="stat modified">~{stats.modifications} 修改</span>
+          </>
+        ) : (
+          '文本比对'
+        )}
       </div>
     </div>
   );

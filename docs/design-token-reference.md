@@ -359,6 +359,8 @@ h1 {
 .wt-modal-footer    /* 底部（操作按钮） */
 ```
 
+遮罩背景使用设计令牌 `--overlay`（tokens.css，明 0.45 / 暗 0.6）；`--wt-modal-overlay-bg` 为其别名，请勿单独改值。
+
 ### 表单
 
 ```css

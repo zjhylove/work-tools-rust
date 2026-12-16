@@ -62,6 +62,7 @@ function App() {
     period: 30,
   });
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [searchText, setSearchText] = useState("");
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   // Escape 关闭确认弹窗
@@ -131,6 +132,16 @@ function App() {
     }
     return true;
   }, [formData, fieldErrors]);
+
+  // 按账户名/发行方过滤条目
+  const filteredEntries = useMemo(() => {
+    const kw = searchText.trim().toLowerCase();
+    if (!kw) return entries;
+    return entries.filter(
+      (e) =>
+        e.name.toLowerCase().includes(kw) || e.issuer.toLowerCase().includes(kw),
+    );
+  }, [entries, searchText]);
 
   // 加载认证条目列表
   const loadEntries = useCallback(async () => {
@@ -425,14 +436,23 @@ function App() {
         <div className="auth-list-container">
           <div className="auth-plugin-header">
             <h2>双因素认证</h2>
-            <button className="wt-btn wt-btn--primary" onClick={addNew}>
-              + 添加
-            </button>
+            <div className="auth-header-controls">
+              <input
+                type="text"
+                className="wt-form-input auth-search-input"
+                placeholder="搜索账户…"
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+              />
+              <button className="wt-btn wt-btn--primary" onClick={addNew}>
+                + 添加
+              </button>
+            </div>
           </div>
 
           <div className="auth-list">
-            {!loading && entries.length > 0 ? (
-              entries.map((entry) => (
+            {!loading && filteredEntries.length > 0 ? (
+              filteredEntries.map((entry) => (
                 <div key={entry.id} className="auth-item">
                   <div className="auth-item-info">
                     <div className="auth-item-name">{entry.name}</div>
@@ -442,8 +462,44 @@ function App() {
                   {totpMap[entry.id] && (
                     <div className="auth-item-totp">
                       <div className="totp-code">{totpMap[entry.id].code}</div>
-                      <div className="totp-timer">
-                        剩余 {totpMap[entry.id].remaining_seconds} 秒
+                      <div className="totp-timer" title={`剩余 ${totpMap[entry.id].remaining_seconds} 秒`}>
+                        <svg
+                          className="totp-timer-ring"
+                          width="28"
+                          height="28"
+                          viewBox="0 0 28 28"
+                        >
+                          <circle
+                            className="totp-timer-ring-bg"
+                            cx="14"
+                            cy="14"
+                            r="11"
+                            fill="none"
+                            strokeWidth="3"
+                          />
+                          <circle
+                            className="totp-timer-ring-fg"
+                            cx="14"
+                            cy="14"
+                            r="11"
+                            fill="none"
+                            strokeWidth="3"
+                            strokeLinecap="round"
+                            strokeDasharray={2 * Math.PI * 11}
+                            strokeDashoffset={
+                              2 *
+                              Math.PI *
+                              11 *
+                              (1 -
+                                totpMap[entry.id].remaining_seconds /
+                                  (entry.period || 30))
+                            }
+                            transform="rotate(-90 14 14)"
+                          />
+                        </svg>
+                        <span className="totp-timer-num">
+                          {totpMap[entry.id].remaining_seconds}
+                        </span>
                       </div>
                     </div>
                   )}
@@ -471,7 +527,7 @@ function App() {
                       ✏️
                     </button>
                     <button
-                      className="wt-btn wt-btn--ghost wt-btn--sm wt-btn--danger"
+                      className="wt-btn wt-btn--sm danger-outline"
                       onClick={() => {
                         setSelectedEntry(entry);
                         setShowDeleteConfirm(true);
@@ -484,7 +540,11 @@ function App() {
                 </div>
               ))
             ) : (
-              <div className="empty-state">暂无认证条目</div>
+              <div className="empty-state">
+                {entries.length === 0
+                  ? "暂无认证条目"
+                  : "没有匹配的认证条目"}
+              </div>
             )}
           </div>
         </div>

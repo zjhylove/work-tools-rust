@@ -130,11 +130,11 @@
 }
 
 .highlight-line-delete {
-  background-color: rgba(255, 59, 48, 0.08);
+  background-color: color-mix(in srgb, var(--error) 8%, transparent);
 }
 
 .highlight-line-insert {
-  background-color: rgba(52, 199, 89, 0.08);
+  background-color: color-mix(in srgb, var(--success) 8%, transparent);
 }
 
 /* 字符级高亮样式 - macOS 风格 */
@@ -142,13 +142,13 @@
   color: var(--error);
   text-decoration: line-through;
   text-decoration-color: var(--error);
-  background-color: rgba(255, 59, 48, 0.15);
+  background-color: color-mix(in srgb, var(--error) 15%, transparent);
   border-radius: 2px;
 }
 
 .char-added {
   color: var(--success);
-  background-color: rgba(52, 199, 89, 0.15);
+  background-color: color-mix(in srgb, var(--success) 15%, transparent);
   border-radius: 2px;
 }
 

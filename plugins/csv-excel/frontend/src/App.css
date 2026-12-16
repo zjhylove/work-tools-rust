@@ -25,6 +25,19 @@
   min-width: 0;
   font-family: var(--font-mono);
 }
+/* 长路径非编辑态展示：ellipsis 截断，title 悬停看完整路径，点击回到输入框编辑 */
+.path-display {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: text;
+}
+.path-display:hover {
+  border-color: var(--accent);
+}
 .pick-btn {
   flex-shrink: 0;
 }

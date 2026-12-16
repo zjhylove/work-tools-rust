@@ -15,14 +15,14 @@ iframe JS → window.pluginAPI.call(pluginId, method, params)
   → Plugin::handle_call(method, params) -> Result<Value, Box<dyn Error + Send + Sync>>
 ```
 
-**前端渲染**（`tauri-app/src/components/PluginPlaceholder.tsx`）：通过 `read_plugin_asset` 读取 `index.html`/`main.js`/`styles.css`，先内联 styles.css 再注入 `INJECTED_TOKENS`（令牌在层叠中优先级最高），注入 `window.WorkTools`（toast/FieldError），iframe load 时注入 `window.pluginAPI`。
+**前端渲染**（`tauri-app/src/components/PluginPlaceholder.tsx`）：通过 `read_plugin_asset` 读取 `index.html`/`main.js`/`styles.css`，先内联设计令牌与 styles.css（由 `plugin_assets.rs` 以 `include_str!` 嵌入，令牌在层叠中优先级最高），注入 `window.WorkTools`（toast/FieldError），iframe load 时注入 `window.pluginAPI`。
 
 **关键不变量** — 违反任何一条都会破坏应用：
 - `Plugin: Send + Sync` trait bound（`shared/plugin-api/src/lib.rs`）；插件 crate 必须是 `crate-type = ["cdylib"]`，且导出 `#[no_mangle] pub extern "C" fn plugin_create() -> *mut Box<dyn Plugin>`（双重 Box + `Box::leak`；宿主用 `Box::from_raw` 回收）。
 - 宿主 crate 保持 `["cdylib", "rlib"]`；`main.rs` 中的 `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]` 不可删除。
 - **Windows DLL 规则**：运行时绝不全量重载插件 — 只用增量 `load_plugin_by_dir`；卸载顺序强制：① `unload_plugin`（释放文件锁）→ ② `remove_dir_with_retry` → ③ 注册表注销。
 - `"plugins-ready"` 事件名 + 300 ms 窗口显示延迟在 Rust（`lib.rs`）与 TS（`App.tsx`）两侧各有一份 — 必须一起改。
-- `PluginPlaceholder.tsx` 中的 `INJECTED_TOKENS` 是 `tauri-app/src/styles/tokens.css` 的手工维护副本（含 `[data-theme="dark"]` 块）— 保持同步。
+- 插件设计令牌由 `plugin_assets.rs` 以 `include_str!` 直接嵌入 `tokens.css`/`plugin-ui.css`（单一来源，无手工副本）— 改动后需重建宿主 exe 才对插件生效。
 - 全部原子写入：临时文件 + rename（`plugin_registry.rs`、`storage.rs`）；插件 ID 必须通过 `validate_plugin_id`（小写/数字/连字符）。
 - 安全：`PluginPackage::install` 的 ZIP-Slip 防护、`path_safety::sandbox_check` 把 `write_file` 限制在 `~/.worktools/` 内、`read_plugin_asset` 拒绝 `..` + canonicalize 包含性校验、`open_url` 白名单 `http|https|mailto`。
 
@@ -104,7 +104,7 @@ bash scripts/build-plugins.sh                # 全部打包：<id>-<platform>.wt
 | `tauri-app/src-tauri/src/plugin_package.rs` | `.wtplugin.zip` 解析/安装（manifest 结构、ZIP-Slip 防护） |
 | `shared/plugin-api/src/lib.rs` | `Plugin` trait + `plugin_create` 签名契约 |
 | `tauri-app/src/App.tsx` | 宿主外壳：主题、LRU 插件面板（最多缓存 5 个）、plugins-ready 监听 |
-| `tauri-app/src/components/PluginPlaceholder.tsx` | iframe srcdoc 组装、`INJECTED_TOKENS`、`window.pluginAPI` |
+| `tauri-app/src/components/PluginPlaceholder.tsx` | iframe srcdoc 组装、设计令牌内联、`window.pluginAPI` |
 | `tauri-app/src/styles/tokens.css` | 设计令牌（浅色 `:root` + 暗色 `[data-theme="dark"]`） |
 | `tauri-app/src-tauri/tauri.conf.json` | identifier `com.zj.worktools`、devUrl :1420、透明标题栏、窗口启动隐藏 |
 | `tauri-app/src-tauri/capabilities/default.json` | Tauri 权限白名单 |

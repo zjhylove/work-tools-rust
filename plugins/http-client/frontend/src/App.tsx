@@ -27,6 +27,9 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [response, setResponse] = useState<HttpResponse | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
+  // 历史面板折叠（持久化；默认收起，让主区聚焦）
+  const [histOpen, setHistOpen] = useState(() => { try { return localStorage.getItem('wt_hist_open_http') === '1'; } catch { return false; } });
+  const toggleHist = () => setHistOpen((v) => { const nv = !v; try { localStorage.setItem('wt_hist_open_http', nv ? '1' : '0'); } catch { /* 沙箱 iframe 无存储权限 */ } return nv; });
   const [reqTab, setReqTab] = useState<'headers' | 'body'>('headers');
   const [respTab, setRespTab] = useState<'body' | 'headers'>('body');
   const [pretty, setPretty] = useState(true);
@@ -180,8 +183,11 @@ export default function App() {
   return (
     <div className="app">
       {/* ── 历史侧栏 ── */}
-      <aside className="history-panel">
+      <aside className={`history-panel${histOpen ? '' : ' collapsed'}`}>
         <div className="history-header">
+          <button className="hist-toggle" title={histOpen ? '收起历史' : '展开历史'} onClick={toggleHist}>
+            {histOpen ? '▾' : '▸'}
+          </button>
           <span>请求历史</span>
           <button
             className="wt-btn wt-btn--ghost wt-btn--sm"

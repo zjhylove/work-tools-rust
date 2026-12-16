@@ -580,7 +580,7 @@ function ConnectionView({
                   <button onClick={() => onTest(conn)} disabled={testing}>
                     {testing && testResult?.id === conn.id ? '测试中...' : '测试'}
                   </button>
-                  <button className="wt-btn wt-btn--danger" onClick={() => onDelete(conn.id)}>删除</button>
+                  <button className="wt-btn danger-outline" onClick={() => onDelete(conn.id)}>删除</button>
                 </div>
               </li>
             ))}

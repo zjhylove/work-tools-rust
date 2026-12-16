@@ -301,3 +301,18 @@ body {
   color: var(--text-secondary);
   font-size: 13px;
 }
+
+/* 危险按钮描边化 */
+.wt-btn.danger-outline { background: transparent; color: var(--error); border-color: var(--error-border); }
+.wt-btn.danger-outline:hover:not(:disabled) { background: var(--error); color: var(--text-inverse); border-color: var(--error); }
+
+/* 头部搜索框（加祖先前缀防宿主 CSS 覆盖宽度） */
+.auth-header-controls { display: flex; align-items: center; gap: 8px; }
+.auth-plugin .auth-search-input { width: 220px; }
+
+/* TOTP 剩余时间环形进度 */
+.totp-timer { display: inline-flex; align-items: center; gap: 6px; }
+.totp-timer-ring { flex: none; }
+.totp-timer-ring-bg { stroke: var(--border-color); }
+.totp-timer-ring-fg { stroke: var(--accent); transition: stroke-dashoffset 0.9s linear; }
+.totp-timer-num { font-size: 13px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }

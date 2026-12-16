@@ -519,7 +519,7 @@ function App() {
                       <button
                         className="btn-icon btn-icon-danger"
                         onClick={() => setShowDeleteConfirm(rule.id)}
-                        title="删除"
+                        title="删除规则"
                       >
                         {Icons.trash}
                       </button>

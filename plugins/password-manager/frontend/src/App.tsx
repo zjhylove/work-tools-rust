@@ -43,6 +43,20 @@ interface UiField {
   pattern?: string;
 }
 
+// 列表密度（舒适/紧凑，持久化到 localStorage）
+type Density = "comfortable" | "compact";
+const DENSITY_STORAGE_KEY = "password-manager.density";
+
+const readStoredDensity = (): Density => {
+  try {
+    return localStorage.getItem(DENSITY_STORAGE_KEY) === "compact"
+      ? "compact"
+      : "comfortable";
+  } catch {
+    return "comfortable";
+  }
+};
+
 // 开发环境日志工具
 const devLog = (...args: unknown[]) => {
   if (import.meta.env.DEV) {
@@ -73,6 +87,17 @@ function App() {
   const [formData, setFormData] = useState<Record<string, string>>({});
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [density, setDensity] = useState<Density>(readStoredDensity);
+
+  // 切换列表密度并持久化
+  const changeDensity = (next: Density) => {
+    setDensity(next);
+    try {
+      localStorage.setItem(DENSITY_STORAGE_KEY, next);
+    } catch {
+      // localStorage 不可用时仅本次会话生效
+    }
+  };
 
   // Escape 关闭确认弹窗
   useEffect(() => {
@@ -504,7 +529,9 @@ function App() {
 
       {/* 列表视图 */}
       {viewMode === "list" && (
-        <div className="password-list-container">
+        <div
+          className={`password-list-container${density === "compact" ? " compact" : ""}`}
+        >
           {/* 工具栏 */}
           <div className="toolbar">
             <div className="toolbar-actions">
@@ -539,15 +566,41 @@ function App() {
                 📤 导出
               </button>
             </div>
-            <input
-              type="text"
-              className="search-input"
-              placeholder="🔍 搜索密码..."
-              value={searchQuery}
-              onInput={(e) =>
-                setSearchQuery((e.target as HTMLInputElement).value)
-              }
-            />
+            <div className="toolbar-search-row">
+              <input
+                type="text"
+                className="search-input"
+                placeholder="🔍 搜索密码..."
+                value={searchQuery}
+                onInput={(e) =>
+                  setSearchQuery((e.target as HTMLInputElement).value)
+                }
+              />
+              <button
+                className={`wt-btn wt-btn--sm ${density === "comfortable" ? "wt-btn--primary" : "wt-btn--ghost"}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  changeDensity("comfortable");
+                }}
+                title="舒适模式：默认行高"
+                aria-pressed={density === "comfortable"}
+              >
+                舒适
+              </button>
+              <button
+                className={`wt-btn wt-btn--sm ${density === "compact" ? "wt-btn--primary" : "wt-btn--ghost"}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  changeDensity("compact");
+                }}
+                title="紧凑模式：压缩行高，隐藏密码掩码"
+                aria-pressed={density === "compact"}
+              >
+                紧凑
+              </button>
+            </div>
           </div>
 
           {/* 密码列表 */}
@@ -639,7 +692,7 @@ function App() {
                       ✏️
                     </button>
                     <button
-                      className="wt-btn wt-btn--danger wt-btn--sm"
+                      className="wt-btn wt-btn--sm danger-outline"
                       onClick={(e) => {
                         e.preventDefault();
                         e.stopPropagation();

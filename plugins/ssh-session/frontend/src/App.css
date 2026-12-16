@@ -320,3 +320,23 @@
   color: var(--error-text);
   font-weight: 600;
 }
+
+/* ── 历史面板折叠态：只留标题行（状态由 localStorage 持久化，默认收起聚焦主区） ── */
+.hist-toggle {
+  border: none; background: none; cursor: pointer;
+  color: var(--text-tertiary); font-size: 12px; padding: 2px 4px; line-height: 1;
+}
+.hist-toggle:hover { color: var(--text-primary); }
+.panel-header { gap: 6px; }
+.history-panel.collapsed { width: auto; min-width: 0; }
+.history-panel.collapsed .panel-body { display: none; }
+.history-panel.collapsed .panel-header .wt-btn { display: none; }
+/* 折叠态只留箭头（文字标题隐藏，展开后恢复） */
+.history-panel.collapsed .panel-header { padding: var(--space-sm) 5px; justify-content: center; }
+.history-panel.collapsed .panel-header span { display: none; }
+/* ── 左侧连接面板折叠态：只留箭头（默认展开） ── */
+.conn-panel.collapsed { width: auto; min-width: 0; }
+.conn-panel.collapsed .panel-body { display: none; }
+.conn-panel.collapsed .panel-header { padding: var(--space-sm) 5px; justify-content: center; }
+.conn-panel.collapsed .panel-header span,
+.conn-panel.collapsed .panel-header .wt-btn { display: none; }

@@ -59,6 +59,18 @@ body {
   box-shadow: 0 0 0 3px var(--accent-light);
 }
 
+/* 搜索行：搜索框 + 密度切换 */
+.toolbar-search-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.toolbar-search-row .search-input {
+  flex: 1;
+  min-width: 0;
+}
+
 /* 密码列表 */
 .password-list {
   flex: 1;
@@ -118,10 +130,34 @@ body {
   color: var(--text-primary);
 }
 
+/* 紧凑模式：压缩行高，隐藏密码掩码行 */
+.password-list-container.compact .password-item {
+  padding: 6px 12px;
+  margin-bottom: 4px;
+  gap: 8px;
+}
+
+.password-list-container.compact .password-item-password {
+  display: none;
+}
+
 .password-item-actions {
   display: flex;
   gap: 6px;
   flex-shrink: 0;
+}
+
+/* 危险操作描边按钮：列表行内删除用，避免连续红实心的视觉噪音 */
+.wt-btn.danger-outline {
+  background: transparent;
+  color: var(--error);
+  border-color: var(--error-border);
+}
+
+.wt-btn.danger-outline:hover:not(:disabled) {
+  background: var(--error);
+  color: var(--text-inverse);
+  border-color: var(--error);
 }
 
 /* 底部统计 */

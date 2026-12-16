@@ -19,6 +19,9 @@ interface ConfirmState {
 export default function App() {
   const [apiReady, setApiReady] = useState(false);
   const [recent, setRecent] = useState<RecentFile[]>([]);
+  // 最近文件面板折叠（持久化；默认展开）
+  const [recentOpen, setRecentOpen] = useState(() => { try { return localStorage.getItem('wt_recent_open_lv') !== '0'; } catch { return true; } });
+  const toggleRecent = () => setRecentOpen((v) => { const nv = !v; try { localStorage.setItem('wt_recent_open_lv', nv ? '1' : '0'); } catch { /* 沙箱 iframe 无存储权限 */ } return nv; });
   const [activePath, setActivePath] = useState('');
 
   const [mode, setMode] = useState<ScanMode>('text');
@@ -227,8 +230,11 @@ export default function App() {
   return (
     <div className="app">
       {/* ── 左：最近文件 ── */}
-      <aside className="recent-panel">
+      <aside className={`recent-panel${recentOpen ? '' : ' collapsed'}`}>
         <div className="panel-header">
+          <button className="hist-toggle" title={recentOpen ? '收起最近文件' : '展开最近文件'} onClick={toggleRecent}>
+            {recentOpen ? '▾' : '▸'}
+          </button>
           <span>最近文件</span>
           <button className="wt-btn wt-btn--ghost wt-btn--sm" onClick={handleClearRecent} disabled={recent.length === 0}>
             清空

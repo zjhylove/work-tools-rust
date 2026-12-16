@@ -479,6 +479,7 @@
 
 .form-input:focus {
   outline: none;
+
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-ring);
 }
@@ -712,3 +713,6 @@ button:disabled {
   font-size: var(--font-size-xs);
 }
 
+
+.wt-btn.danger-outline { background: transparent; color: var(--error); border-color: var(--error-border); }
+.wt-btn.danger-outline:hover:not(:disabled) { background: var(--error); color: var(--text-inverse); border-color: var(--error); }

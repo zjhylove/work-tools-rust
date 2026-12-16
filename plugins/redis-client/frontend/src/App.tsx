@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { AppView, SavedConnection } from './types';
-import { ConnectView } from './components/ConnectView';
+import { ConnectView, QuickConnectParams } from './components/ConnectView';
 import { WorkspaceView } from './components/WorkspaceView';
 import { ConnectionManager } from './components/ConnectionManager';
 import { call } from './api';
@@ -46,8 +46,9 @@ function App() {
     setView('workspace');
   }, []);
 
-  const handleQuickConnect = useCallback(async (host: string, port: number, db: number, password: string) => {
-    await call('connect', { host, port, db, password });
+  const handleQuickConnect = useCallback(async (params: QuickConnectParams) => {
+    const { ssh, ...rest } = params;
+    await call('connect', ssh ? { ...rest, ssh } : rest);
     setCurrentConnectionId(null);
     setView('workspace');
   }, []);

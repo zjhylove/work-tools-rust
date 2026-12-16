@@ -5,7 +5,7 @@
    ═══════════════════════════════════════════════════════ */
 
 :root {
-  --wt-modal-overlay-bg: rgba(0, 0, 0, 0.5);
+  --wt-modal-overlay-bg: var(--overlay);
   --wt-syntax-key: #d32f2f;
   --wt-syntax-string: #2e7d32;
   --wt-syntax-number: #1565c0;
@@ -14,7 +14,7 @@
 }
 
 [data-theme="dark"] {
-  --wt-modal-overlay-bg: rgba(0, 0, 0, 0.65);
+  --wt-modal-overlay-bg: var(--overlay);
   --wt-syntax-key: #ff6b6b;
   --wt-syntax-string: #69db7c;
   --wt-syntax-number: #74b9ff;
@@ -99,6 +99,25 @@ body {
 .wt-form-input--error { border-color: var(--error); }
 .wt-form-input--error:focus { box-shadow: 0 0 0 3px var(--error-light); }
 .wt-field-error { font-size: var(--font-size-xs); color: var(--error-text); margin-top: 4px; }
+/* 裸 <select> 兜底样式：插件未套类的原生下拉统一观感（元素级特异性，
+   插件自己的类规则仍可覆盖；appearance 保留原生箭头以省去自定义图标） */
+select {
+  padding: 7px 10px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color); background: var(--bg-primary);
+  color: var(--text-primary); font-size: var(--font-size-base); font-family: var(--font-sans);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+  outline: none; cursor: pointer; max-width: 100%;
+}
+select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
+select:disabled { opacity: 0.55; cursor: not-allowed; }
+/* 控件等高：Windows 上 select 固有度量（下拉箭头）偏高，与同行输入框错位 ——
+   显式同高修复；仅限定 input/select 元素，textarea 不受限。
+   插件自带 height（如 auth 的 42px）特异性更高，正常覆盖 */
+input.wt-form-input,
+select {
+  height: 34px;
+  box-sizing: border-box;
+}
 
 /* ── Modal ─────────────────────────── */
 .wt-modal-overlay {

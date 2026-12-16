@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import './App.css';
 import type { Delimiter, PreviewResult } from './types';
 import {
@@ -18,6 +18,8 @@ const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
 
 export default function App() {
   const [path, setPath] = useState('');
+  // 长路径展示：非编辑态用 div（ellipsis + title）承载，点击进入编辑态换回 input
+  const [editingPath, setEditingPath] = useState(false);
   const [delimiter, setDelimiter] = useState<Delimiter>('auto');
   const [hasHeader, setHasHeader] = useState(true);
   const [sheet, setSheet] = useState('');
@@ -166,18 +168,45 @@ export default function App() {
   const isXlsx = kindOf(path) === 'xlsx';
   const isCsv = path.trim() !== '' && !isXlsx;
 
+  // path input 非编辑态会被 div 替换卸载；宿主 FieldError 的错误节点挂在
+  // .file-row 上，锚点 input 卸载后成为孤儿且无法再定位，需主动清理
+  useEffect(() => {
+    if (path && !editingPath) {
+      document.querySelectorAll('.file-row .wt-field-error').forEach((el) => el.remove());
+    }
+  }, [path, editingPath]);
+
   return (
     <div className="app">
       <div className="top-wrap">
         {/* ── 文件与选项栏 ── */}
         <div className="file-row">
-          <input
-            ref={pathRef}
-            className="wt-form-input path-input"
-            placeholder="CSV/XLSX 文件路径（支持 .csv .xlsx .xls .ods）"
-            value={path}
-            onChange={(e) => setPath(e.target.value)}
-          />
+          {editingPath || !path ? (
+            <input
+              ref={pathRef}
+              className="wt-form-input path-input"
+              placeholder="CSV/XLSX 文件路径（支持 .csv .xlsx .xls .ods）"
+              value={path}
+              title={path || undefined}
+              onChange={(e) => setPath(e.target.value)}
+              onFocus={() => setEditingPath(true)}
+              onBlur={() => setEditingPath(false)}
+              autoFocus={path !== ''}
+            />
+          ) : (
+            <div
+              className="wt-form-input path-display"
+              title={path}
+              tabIndex={0}
+              role="button"
+              onClick={() => setEditingPath(true)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') setEditingPath(true);
+              }}
+            >
+              {path}
+            </div>
+          )}
           <button className="wt-btn wt-btn--secondary pick-btn" onClick={handlePickFile}>
             📂 选择文件
           </button>

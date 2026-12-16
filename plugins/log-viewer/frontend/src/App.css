@@ -259,3 +259,15 @@
   padding: 0 1px;
   border-radius: 2px;
 }
+/* ── 左侧最近文件面板折叠态：只留箭头（默认展开） ── */
+.hist-toggle {
+  border: none; background: none; cursor: pointer;
+  color: var(--text-tertiary); font-size: 12px; padding: 2px 4px; line-height: 1;
+}
+.hist-toggle:hover { color: var(--text-primary); }
+.panel-header { gap: 6px; }
+.recent-panel.collapsed { width: auto; min-width: 0; }
+.recent-panel.collapsed .panel-body { display: none; }
+.recent-panel.collapsed .panel-header { padding: var(--space-sm) 5px; justify-content: center; }
+.recent-panel.collapsed .panel-header span,
+.recent-panel.collapsed .panel-header .wt-btn { display: none; }

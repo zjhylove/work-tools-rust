@@ -23,9 +23,41 @@
 
 /* ═══ Connect View ═══ */
 .connect-view {
-  width: 420px;
-  max-width: 95%;
+  width: 100%;
+  max-width: 920px;
   margin: 24px auto;
+  padding: 0 16px;
+}
+
+.connect-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 20px;
+  align-items: start;
+}
+
+/* 窄窗口降级为单列，避免已保存列表被固定右栏压溃 */
+@media (max-width: 900px) {
+  .connect-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+.connect-panel {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 16px;
+}
+
+.panel-title {
+  font-family: var(--font-sans);
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-bottom: 12px;
 }
 
 .connect-header {
@@ -59,42 +91,57 @@
   color: var(--accent);
 }
 
-/* ── Connect Tabs ── */
-.connect-tabs {
-  display: flex;
-  gap: 0;
-  margin-bottom: 16px;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-}
-
-.connect-tabs button {
-  flex: 1;
-  padding: 8px 0;
-  background: var(--bg-secondary);
-  border: none;
-  font-family: var(--font-sans);
-  font-size: var(--font-size-sm);
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: all var(--transition-fast);
-}
-
-.connect-tabs button.active {
-  background: var(--accent);
-  color: var(--text-inverse);
-}
-
-.connect-tabs button:not(:last-child) {
-  border-right: 1px solid var(--border-color);
-}
-
 /* ── Quick Connect Form ── */
 .quick-connect-form {
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+/* ── SSH quick-connect toggle ── */
+.connect-panel .ssh-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 4px;
+  font-family: var(--font-sans);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  cursor: pointer;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.connect-panel .ssh-toggle input {
+  width: auto;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.connect-panel .ssh-fields {
+  border-top: 1px dashed var(--border-color);
+  padding-top: 10px;
+  margin-top: 2px;
+}
+
+/* ── Per-item connect button ── */
+.saved-conn-item .conn-connect-btn {
+  padding: 0 14px;
+  border: none;
+  border-left: 1px solid var(--border-color);
+  background: var(--bg-primary);
+  color: var(--accent);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.saved-conn-item .conn-connect-btn:hover {
+  background: var(--accent-light);
+  color: var(--accent);
 }
 
 /* ═══ Form Elements ═══ */
@@ -1138,7 +1185,7 @@
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.4);
+  background: var(--overlay);
   display: flex;
   align-items: center;
   justify-content: center;
