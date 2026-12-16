@@ -252,7 +252,11 @@ impl Plugin for RedisClientPlugin {
                     let port = params.get("port").and_then(|v| v.as_u64()).unwrap_or(6379) as u16;
                     let db = params.get("db").and_then(|v| v.as_i64()).unwrap_or(0);
                     let password = opt_str(&params, "password");
-                    let ssh: Option<connection::SshConfig> = parse_optional_struct(&params, "ssh");
+                    let mut ssh: Option<connection::SshConfig> =
+                        parse_optional_struct(&params, "ssh");
+                    if let Some(s) = ssh.as_mut() {
+                        s.normalize();
+                    }
                     let cluster: Option<connection::ClusterConfig> =
                         parse_optional_struct(&params, "cluster");
                     let cfg = connection::ConnectionConfig {
