@@ -59,6 +59,18 @@ const BOOTSTRAP_JS: &str = r#"(function() {
     }
   });
 
+  // 宿主快捷键中继：焦点在插件 iframe 内时，keydown 不会冒泡到宿主窗口。
+  // Ctrl/Cmd+K = 侧边栏插件搜索 → 捕获阶段拦截，postMessage 转交宿主聚焦搜索框。
+  // 信封复用 wt-plugin 前缀但无 reqId，pluginAPI 桥会按 reqId 过滤、不受影响。
+  document.addEventListener("keydown", function(e) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey &&
+        (e.key === "k" || e.key === "K")) {
+      e.preventDefault();
+      window.parent.postMessage(
+        { source: "wt-plugin", type: "wt-shortcut", key: "k" }, "*");
+    }
+  }, true);
+
   // pluginAPI：postMessage 请求桥（sandbox 隔离下与宿主通信的唯一通道）
   var reqSeq = 0;
   var pending = {};

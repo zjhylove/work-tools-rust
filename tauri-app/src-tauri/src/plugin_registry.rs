@@ -33,6 +33,9 @@ pub struct InstalledPlugin {
     pub author: Option<String>,
     #[serde(default)]
     pub homepage: Option<String>,
+    /// 可选分类（来自 manifest.json，侧边栏分组展示用）
+    #[serde(default)]
+    pub category: Option<String>,
     /// 安装时间，使用 UTC 时间避免时区问题
     pub installed_at: chrono::DateTime<chrono::Utc>,
     /// `#[serde(default = "default_enabled")]` 自定义默认值函数
@@ -159,6 +162,7 @@ mod tests {
             icon: None,
             author: None,
             homepage: None,
+            category: None,
             installed_at: chrono::Utc::now(),
             enabled: true,
             assets_path: temp_dir.join(id).join("assets"),
@@ -184,6 +188,7 @@ mod tests {
             icon: Some("🔧".to_string()),
             author: None,
             homepage: None,
+            category: None,
             installed_at: chrono::Utc::now(),
             enabled: true,
             assets_path: temp_dir.path().join("assets"),

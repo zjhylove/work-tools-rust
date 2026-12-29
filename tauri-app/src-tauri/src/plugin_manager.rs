@@ -62,10 +62,21 @@ struct PluginRuntime {
     in_flight: AtomicUsize,
 }
 
-/// 插件条目：(PluginInfo, Arc<PluginRuntime>)
+/// 插件条目：(PluginInfo, 分类, Arc<PluginRuntime>)
 /// - `PluginInfo` 不可变，存储在外层 — 查询插件列表只需外层读锁，无需触及内层锁
 /// - 可变实例（handle_call/destroy 需要 &mut self）受内层 RwLock 保护
-type PluginEntry = (PluginInfo, Arc<PluginRuntime>);
+/// - `category` 来自 manifest.json（侧边栏分组展示），是宿主侧展示元数据，
+///   故意不放进 shared/types::PluginInfo —— 那会改变跨 dylib 的结构体布局（FFI ABI），
+///   与已部署的旧插件 DLL 混用会直接崩溃
+type PluginEntry = (PluginInfo, Option<String>, Arc<PluginRuntime>);
+
+/// 侧边栏插件列表项 — PluginInfo 字段平铺 + 宿主侧分类（get_installed_plugins 返回）
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PluginListItem {
+    #[serde(flatten)]
+    pub info: PluginInfo,
+    pub category: Option<String>,
+}
 
 /// RAII 守卫：spawn_blocking 任务结束（含 panic）时可靠递减在飞计数
 struct InFlightGuard(Arc<PluginRuntime>);
@@ -262,7 +273,7 @@ impl PluginManager {
         // Library::new / 符号查找 / 工厂函数 / init 都可能阻塞，
         // 放到阻塞线程池执行，避免占住 tokio 执行器线程
         let lib_path_owned = lib_path.to_path_buf();
-        let (info, instance) = tokio::task::spawn_blocking(move || unsafe {
+        let (info, category, instance) = tokio::task::spawn_blocking(move || unsafe {
             Self::load_plugin_blocking(&lib_path_owned)
         })
         .await
@@ -283,6 +294,7 @@ impl PluginManager {
             plugin_id,
             (
                 info,
+                category,
                 Arc::new(PluginRuntime {
                     instance: RwLock::new(instance),
                     in_flight: AtomicUsize::new(0),
@@ -298,7 +310,7 @@ impl PluginManager {
     /// # Safety
     /// `Library::new` 加载任意动态库；符号查找与 FFI 调用的类型安全性
     /// 由编译期的 `PluginCreateFn` 签名约定保证。
-    unsafe fn load_plugin_blocking(lib_path: &Path) -> Result<(PluginInfo, PluginInstance)> {
+    unsafe fn load_plugin_blocking(lib_path: &Path) -> Result<(PluginInfo, Option<String>, PluginInstance)> {
         // `Library::new()` 调用操作系统的动态库加载函数，
         // 返回的 Library 对象会在 drop 时自动调用 dlclose/FreeLibrary
         let library = Library::new(lib_path).context("加载动态库失败")?;
@@ -341,7 +353,9 @@ impl PluginManager {
         let mut info = plugin.info();
 
         // manifest.json 是版本号的权威来源（插件商店/注册表均以它为准），
-        // 覆盖插件代码内硬编码的 version()，消除三处版本漂移
+        // 覆盖插件代码内硬编码的 version()，消除三处版本漂移；
+        // 同时取出分类（宿主侧展示元数据，见 PluginEntry 注释）
+        let mut category = None;
         if let Ok(content) = std::fs::read_to_string(lib_path.with_file_name("manifest.json")) {
             if let Ok(manifest) =
                 serde_json::from_str::<crate::plugin_package::PluginManifest>(&content)
@@ -349,6 +363,7 @@ impl PluginManager {
                 if !manifest.version.trim().is_empty() {
                     info.version = manifest.version;
                 }
+                category = manifest.category.filter(|c| !c.trim().is_empty());
             }
         }
 
@@ -359,7 +374,7 @@ impl PluginManager {
             _library: library,
             _library_path: lib_path.to_path_buf(),
         };
-        Ok((info, instance))
+        Ok((info, category, instance))
     }
 
     // ── 增量加载 ──
@@ -401,7 +416,7 @@ impl PluginManager {
             let plugins = self.plugins.read().await;
             let already_loaded = plugins
                 .values()
-                .any(|(_, rt)| rt.instance.read()._library_path == lib_path);
+                .any(|(_, _, rt)| rt.instance.read()._library_path == lib_path);
             if already_loaded {
                 tracing::info!(dir = %dir_name, "插件已加载，跳过重复加载");
                 return Ok(dir_name.to_string());
@@ -418,15 +433,23 @@ impl PluginManager {
 
     // ── 查询方法 ──
 
-    /// 获取所有已加载的插件信息列表
+    /// 获取所有已加载的插件信息列表（含宿主侧分类）
     /// PluginInfo 存储在外层 — 只需外层读锁，无需触及内层锁（lock-free 查询）
-    pub async fn get_installed_plugins(&self) -> Vec<PluginInfo> {
-        self.plugins
+    /// 返回按插件 ID 排序的稳定列表：HashMap 遍历序随进程随机（RandomState 每次启动
+    /// 重新播种），不排序会导致侧边栏插件顺序每次打开都不同
+    pub async fn get_installed_plugins(&self) -> Vec<PluginListItem> {
+        let mut list: Vec<PluginListItem> = self
+            .plugins
             .read()
             .await
             .values()
-            .map(|(info, _)| info.clone())
-            .collect()
+            .map(|(info, category, _)| PluginListItem {
+                info: info.clone(),
+                category: category.clone(),
+            })
+            .collect();
+        list.sort_by(|a, b| a.info.id.cmp(&b.info.id));
+        list
     }
     /// 根据 ID 获取单个插件信息
     /// 只需外层读锁 — 不触及 PluginInstance 内层锁
@@ -435,11 +458,11 @@ impl PluginManager {
             .read()
             .await
             .get(plugin_id)
-            .map(|(info, _)| info.clone())
+            .map(|(info, _, _)| info.clone())
     }
     /// 获取插件视图 HTML
     pub async fn get_plugin_view(&self, plugin_id: &str) -> Result<String> {
-        let (_, rt) = self
+        let (_, _, rt) = self
             .plugins
             .read()
             .await
@@ -465,7 +488,7 @@ impl PluginManager {
             plugins.remove(plugin_id)
         };
 
-        let Some((info, rt)) = removed else {
+        let Some((info, category, rt)) = removed else {
             tracing::warn!("卸载插件 {}：插件未加载", plugin_id);
             return Ok(());
         };
@@ -482,7 +505,7 @@ impl PluginManager {
                 self.plugins
                     .write()
                     .await
-                    .insert(plugin_id.to_string(), (info, rt));
+                    .insert(plugin_id.to_string(), (info, category, rt));
                 anyhow::bail!("插件 {} 卸载中止：仍有调用在执行（等待超过 35s）", plugin_id);
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -517,7 +540,7 @@ impl PluginManager {
         // 保证实例移除后计数只减不增，卸载等待才可靠。
         let rt = {
             let plugins = self.plugins.read().await;
-            let (_, rt) = plugins
+            let (_, _, rt) = plugins
                 .get(plugin_id)
                 .ok_or_else(|| anyhow::anyhow!("插件不存在: {}", plugin_id))?;
             rt.in_flight.fetch_add(1, Ordering::SeqCst);
@@ -581,6 +604,34 @@ impl Default for PluginManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugin_list_item_serializes_flattened_info_with_category() {
+        let item = PluginListItem {
+            info: PluginInfo {
+                id: "demo".into(),
+                name: "示例插件".into(),
+                version: "1.0.0".into(),
+                description: "d".into(),
+                icon: "x".into(),
+            },
+            category: Some("通用工具".into()),
+        };
+        let json = serde_json::to_value(&item).unwrap();
+        // 前端契约：PluginInfo 字段平铺在顶层，category 同级出现
+        assert_eq!(json["id"], "demo");
+        assert_eq!(json["name"], "示例插件");
+        assert_eq!(json["category"], "通用工具");
+
+        // 未分类插件 → null，前端按"其他"分组兜底
+        let no_cat = PluginListItem {
+            category: None,
+            ..item
+        };
+        let json = serde_json::to_value(&no_cat).unwrap();
+        assert!(json["category"].is_null());
+        assert_eq!(json["id"], "demo");
+    }
 
     #[test]
     fn platform_extension_is_dll_on_windows() {

@@ -63,6 +63,11 @@ pub struct PluginManifest {
     pub min_app_version: Option<String>, // 最低应用版本要求
     #[serde(default)]
     pub license: Option<String>, // 许可证
+    /// 可选分类（侧边栏分组展示）。由宿主从 manifest 读取注入列表接口，
+    /// 故意不放进 shared/types::PluginInfo —— 那会改变跨 dylib 的结构体布局（FFI ABI），
+    /// 旧插件 DLL 与新宿主混用会直接崩溃
+    #[serde(default)]
+    pub category: Option<String>,
     pub files: PlatformFiles, // 各平台的动态库文件配置
     pub assets: AssetsConfig, // 前端资源配置
     #[serde(default)]
@@ -783,6 +788,7 @@ mod tests {
             homepage: None,
             min_app_version: None,
             license: None,
+            category: None,
             files: PlatformFiles {
                 windows: Some("test.dll".into()),
                 macos: None,
@@ -811,6 +817,7 @@ mod tests {
             homepage: None,
             min_app_version: None,
             license: None,
+            category: None,
             files: PlatformFiles {
                 windows: None,
                 macos: None,

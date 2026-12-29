@@ -22,7 +22,7 @@
 
 use crate::config::{load_plugin_config, save_plugin_config};
 use crate::logger::{LogEntry, LOG_RING};
-use crate::plugin_manager::PluginManager;
+use crate::plugin_manager::{PluginListItem, PluginManager};
 use crate::plugin_package::{PluginManifest, PluginPackage};
 use crate::plugin_registry::{InstalledPlugin, PluginRegistry};
 use parking_lot::Mutex;
@@ -58,7 +58,7 @@ pub type PluginManagerState = Arc<PluginManager>;
 #[tauri::command]
 pub async fn get_installed_plugins(
     manager: State<'_, PluginManagerState>,
-) -> Result<Vec<worktools_shared_types::PluginInfo>, String> {
+) -> Result<Vec<PluginListItem>, String> {
     Ok(manager.get_installed_plugins().await)
 }
 
@@ -701,6 +701,7 @@ async fn register_and_load_plugin(
         icon: manifest.icon.clone(),
         author: manifest.author.clone(),
         homepage: manifest.homepage.clone(),
+        category: manifest.category.clone(),
         installed_at: chrono::Utc::now(),
         enabled: true,
         assets_path: assets_dir,
