@@ -53,6 +53,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.1] - 2026-12-29
+
+### Added
+
+- 侧边栏插件搜索：名称/描述/ID + 全拼/首字母匹配（Ctrl/Cmd+K 聚焦，插件 iframe 内经引导脚本中继）
+- 侧边栏分类分组：manifest 新增可选 `category` 字段（通用工具/数据库/网络运维/安全），宿主侧读取展示、不进 FFI 契约
+- scripts/migrate-keyring.ps1：6 个加密插件主密钥跨机器导出/导入
+
+### Fixed
+
+- 插件列表按 ID 稳定排序，修复每次启动侧边栏顺序随机（HashMap 遍历序随进程播种）
+- 18 个插件 manifest 补齐 category 分类标注
+
+---
+
+## [1.3.0] - 2026-12-20
+
+### Added
+
+- 新增 5 个工具插件：ssh-session（SSH 持久会话）、sql-console（数据库控制台）、http-client（HTTP 调试）、csv-excel（CSV/Excel 转换）、log-viewer（日志查看）
+- functest 扩展至 18 插件真实链路 + GUI 截图场景
+
+### Changed
+
+- k8s-forward 转发目标由 Pod 改为 Service/NodePort
+- 插件 UI 全面优化：面板折叠、控件等高、设计令牌合规
+- 安装包版本号与发布 tag 对齐（此前 tauri.conf.json 滞留 1.0.0）
+
+### Fixed
+
+- redis 快速连接 SSH 明文密码被混淆解密改写
+- object-storage 列举分页缺失与路径百分号编码错误，导致文件不显示/打开 404
+
+---
+
 ## [1.0.0] - 2026-03-01
 
 ### Added
