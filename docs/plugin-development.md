@@ -537,6 +537,7 @@ export default App;
   "version": "1.0.0",
   "icon": "👋",
   "author": "Your Name",
+  "category": "通用工具",
   "files": {
     "macos": "libhello_world.dylib",
     "linux": "libhello_world.so",
@@ -555,6 +556,7 @@ export default App;
   - Windows: 无前缀 + `.dll` 扩展名
   - 例如插件名为 `hello-world`，则 macOS 上为 `libhello_world.dylib`
 - `assets.entry`: 前端入口文件，通常为 `index.html`
+- `category`: 可选分类，宿主侧边栏按它分组展示（当前使用：`通用工具`/`数据库`/`网络运维`/`安全`；缺省或未知值归入"其他"组）
 - `permissions`: 预留字段，当前为空数组
 
 ---

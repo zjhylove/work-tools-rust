@@ -1,6 +1,7 @@
 {
   "id": "sql-console",
   "name": "SQL 控制台",
+  "category": "数据库",
   "description": "数据库查询控制台：只读 SQL 执行、结果表格、查询历史（MySQL/PostgreSQL）",
   "version": "1.0.0",
   "icon": "🗄",

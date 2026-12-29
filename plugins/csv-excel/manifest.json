@@ -1,6 +1,7 @@
 {
   "id": "csv-excel",
   "name": "CSV/Excel 工具",
+  "category": "通用工具",
   "description": "表格数据工具：CSV/XLSX 预览、CSV↔JSON 互转、CSV→SQL、大文件无损拆分",
   "version": "1.0.0",
   "icon": "🗂",

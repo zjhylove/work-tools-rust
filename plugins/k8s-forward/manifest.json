@@ -16,5 +16,6 @@
   "permissions": [
     "filesystem",
     "network"
-  ]
+  ],
+  "category": "网络运维"
 }

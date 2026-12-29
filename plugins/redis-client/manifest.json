@@ -1,6 +1,7 @@
 {
   "id": "redis-client",
   "name": "Redis 客户端",
+  "category": "数据库",
   "description": "Redis数据库管理工具，支持Key浏览、String/Hash/List/Set/ZSet操作",
   "version": "1.0.0",
   "icon": "🔴",

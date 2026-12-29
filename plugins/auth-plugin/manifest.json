@@ -16,5 +16,6 @@
   },
   "permissions": [
     "clipboard"
-  ]
+  ],
+  "category": "安全"
 }

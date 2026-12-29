@@ -17,5 +17,6 @@
   "permissions": [
     "filesystem",
     "clipboard"
-  ]
+  ],
+  "category": "安全"
 }

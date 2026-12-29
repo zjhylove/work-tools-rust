@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { pinyin } from "pinyin-pro";
 import PluginStore from "./components/PluginStore";
 import PluginPlaceholder from "./components/PluginPlaceholder";
 import ErrorBoundary from "./components/ErrorBoundary";
@@ -13,10 +14,30 @@ import {
   IconPackage,
   IconX,
   IconCode,
+  IconSearch,
   IconSun,
   IconMoon,
 } from "./components/icons";
 import type { PluginInfo } from "./types/plugin";
+
+// 侧边栏分类固定展示顺序（与插件 manifest.json 的 category 取值对应）
+const CATEGORY_ORDER = ["通用工具", "数据库", "网络运维", "安全"];
+// manifest 未标注 category 时的兜底分组名
+const UNCATEGORIZED_LABEL = "其他";
+// 中文拼音序比较器（排序与分组共用一个实例）
+const ZH_COLLATOR = new Intl.Collator("zh-Hans-CN");
+
+// 生成拼音检索串：全拼（缺省）/ 首字母（pattern="first"），无声调；
+// 混合文本中非中文按原样保留，仅保留字母数字
+function pinyinKeys(text: string, pattern?: "first"): string {
+  const arr = pinyin(text, {
+    pattern,
+    toneType: "none",
+    type: "array",
+    nonZh: "consecutive",
+  });
+  return arr.join("").toLowerCase().replace(/[^a-z0-9]/g, "");
+}
 
 // Must match const EVENT_PLUGINS_READY in lib.rs
 const EVENT_PLUGINS_READY = "plugins-ready";
@@ -37,6 +58,13 @@ export default function App() {
   const [plugins, setPlugins] = useState<PluginInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedPlugin, setSelectedPlugin] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  // 聚焦并全选插件搜索框（Ctrl+K / iframe 中继 / 清空按钮共用）
+  const focusSearch = useCallback(() => {
+    searchRef.current?.focus();
+    searchRef.current?.select();
+  }, []);
   const [visitedPlugins, setVisitedPlugins] = useState<string[]>([]);
   const [showLogs, setShowLogs] = useState(false);
   const [showPluginMarket, setShowPluginMarket] = useState(false);
@@ -55,6 +83,7 @@ export default function App() {
             description: "本地安全存储和管理密码",
             version: "1.0.0",
             icon: "🔐",
+            category: "安全",
           },
           {
             id: "auth",
@@ -62,6 +91,7 @@ export default function App() {
             description: "TOTP 双因素认证",
             version: "1.0.0",
             icon: "🔢",
+            category: "安全",
           },
         ];
         setPlugins(mockPlugins);
@@ -146,7 +176,120 @@ export default function App() {
     }
   }, [theme]);
 
+  // Ctrl/Cmd+K 聚焦插件搜索；Esc 清空搜索或失焦
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        focusSearch();
+      } else if (
+        e.key === "Escape" &&
+        document.activeElement === searchRef.current
+      ) {
+        if (search) {
+          setSearch("");
+        } else {
+          searchRef.current?.blur();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [search, focusSearch]);
+
+  // 插件 iframe 内的 Ctrl/Cmd+K 中继（plugin_assets.rs 引导脚本转发）：
+  // 焦点在 iframe 内时 keydown 不冒泡到宿主窗口，只能经 postMessage 送回
+  useEffect(() => {
+    const onMsg = (e: MessageEvent) => {
+      const d = e.data as
+        | { source?: string; type?: string; key?: string }
+        | null
+        | undefined;
+      if (
+        d &&
+        d.source === "wt-plugin" &&
+        d.type === "wt-shortcut" &&
+        d.key === "k"
+      ) {
+        focusSearch();
+      }
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, [focusSearch]);
+
   const MAX_CACHED = 5;
+
+  // 显示顺序固定：按显示名拼音排序（zh locale = 拼音序），与后端加载/哈希顺序无关
+  const sortedPlugins = useMemo(
+    () =>
+      [...plugins].sort(
+        (a, b) =>
+          ZH_COLLATOR.compare(a.name, b.name) || a.id.localeCompare(b.id),
+      ),
+    [plugins],
+  );
+
+  // 拼音检索索引：名称/描述各生成全拼 + 首字母串（无声调，仅字母数字）
+  const pinyinIndex = useMemo(
+    () =>
+      new Map(
+        plugins.map((p) => [
+          p.id,
+          {
+            nameFull: pinyinKeys(p.name),
+            nameInitials: pinyinKeys(p.name, "first"),
+            descFull: pinyinKeys(p.description),
+            descInitials: pinyinKeys(p.description, "first"),
+          },
+        ]),
+      ),
+    [plugins],
+  );
+
+  // 侧边栏搜索：名称/描述/ID + 全拼 + 首字母，不区分大小写
+  const filteredPlugins = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return sortedPlugins;
+    return sortedPlugins.filter((p) => {
+      const py = pinyinIndex.get(p.id);
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.description.toLowerCase().includes(q) ||
+        p.id.toLowerCase().includes(q) ||
+        (!!py &&
+          (py.nameFull.includes(q) ||
+            py.nameInitials.includes(q) ||
+            py.descFull.includes(q) ||
+            py.descInitials.includes(q)))
+      );
+    });
+  }, [sortedPlugins, pinyinIndex, search]);
+
+  // 分类分组：已知分类按固定顺序，未知/未标注分类按组名拼音序排最后
+  const groupedPlugins = useMemo(() => {
+    const groups = new Map<string, PluginInfo[]>();
+    for (const p of filteredPlugins) {
+      const cat = p.category?.trim() || UNCATEGORIZED_LABEL;
+      const arr = groups.get(cat);
+      if (arr) arr.push(p);
+      else groups.set(cat, [p]);
+    }
+    const ordered = [...groups.entries()].sort(([a], [b]) => {
+      const ia = CATEGORY_ORDER.indexOf(a);
+      const ib = CATEGORY_ORDER.indexOf(b);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return ZH_COLLATOR.compare(a, b);
+    });
+    const flatIndex = new Map<string, number>();
+    let i = 0;
+    for (const [, items] of ordered) {
+      for (const p of items) flatIndex.set(p.id, i++);
+    }
+    return { ordered, flatIndex };
+  }, [filteredPlugins]);
 
   const openPlugin = (pluginId: string) => {
     devLog("打开插件:", pluginId);
@@ -174,6 +317,31 @@ export default function App() {
   return (
     <div className="app-container">
       <aside className="sidebar">
+        <div className="sidebar-search">
+          <IconSearch size={15} />
+          <input
+            ref={searchRef}
+            type="text"
+            className="sidebar-search-input"
+            placeholder="搜索插件… Ctrl+K"
+            title="支持名称/描述/ID/全拼/首字母，如 mmglq"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            spellCheck={false}
+          />
+          {search && (
+            <button
+              className="sidebar-search-clear"
+              title="清空搜索"
+              onClick={() => {
+                setSearch("");
+                focusSearch();
+              }}
+            >
+              <IconX size={13} />
+            </button>
+          )}
+        </div>
         <nav className="sidebar-list">
           {loading
             ? Array.from({ length: 6 }).map((_, i) => (
@@ -185,29 +353,38 @@ export default function App() {
                   </div>
                 </div>
               ))
-            : plugins.map((plugin, i) => (
-                <div
-                  key={plugin.id}
-                  className={`sidebar-item sidebar-item--reveal${selectedPlugin === plugin.id ? " active" : ""}`}
-                  title={plugin.description}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => openPlugin(plugin.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      openPlugin(plugin.id);
-                    }
-                  }}
-                  style={{ animationDelay: `${i * 40}ms` }}
-                >
-                  <div className="sidebar-item-icon">
-                    <span className="emoji">{plugin.icon}</span>
-                  </div>
-                  <div className="sidebar-item-body">
-                    <span className="sidebar-item-name">{plugin.name}</span>
-                    <span className="sidebar-item-desc">{plugin.description}</span>
-                  </div>
+            : groupedPlugins.ordered.length === 0
+              ? <div className="sidebar-empty">未找到匹配的插件</div>
+              : groupedPlugins.ordered.map(([cat, items]) => (
+                <div key={cat} className="sidebar-group">
+                  <div className="sidebar-group-title">{cat}</div>
+                  {items.map((plugin) => (
+                    <div
+                      key={plugin.id}
+                      className={`sidebar-item sidebar-item--reveal${selectedPlugin === plugin.id ? " active" : ""}`}
+                      title={plugin.description}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => openPlugin(plugin.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          openPlugin(plugin.id);
+                        }
+                      }}
+                      style={{
+                        animationDelay: `${(groupedPlugins.flatIndex.get(plugin.id) ?? 0) * 40}ms`,
+                      }}
+                    >
+                      <div className="sidebar-item-icon">
+                        <span className="emoji">{plugin.icon}</span>
+                      </div>
+                      <div className="sidebar-item-body">
+                        <span className="sidebar-item-name">{plugin.name}</span>
+                        <span className="sidebar-item-desc">{plugin.description}</span>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               ))}
         </nav>

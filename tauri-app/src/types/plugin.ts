@@ -25,6 +25,8 @@ export interface PluginInfo {
   description: string;
   version: string;
   icon: string;
+  /** 可选分类（manifest.json 注入，侧边栏分组展示） */
+  category?: string | null;
 }
 
 /**
@@ -42,6 +44,8 @@ export interface InstalledPlugin extends PluginManifest {
   enabled: boolean;
   assets_path: string;
   library_path: string;
+  /** 可选分类（侧边栏分组展示） */
+  category?: string | null;
 }
 
 /**

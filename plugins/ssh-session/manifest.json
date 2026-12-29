@@ -1,6 +1,7 @@
 {
   "id": "ssh-session",
   "name": "SSH 会话",
+  "category": "网络运维",
   "description": "服务器命令执行：连接管理（密码/私钥）、远程命令运行、命令历史（命令执行模式）",
   "version": "1.0.0",
   "icon": "🖥",

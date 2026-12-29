@@ -17,5 +17,6 @@
   "permissions": [
     "filesystem",
     "network"
-  ]
+  ],
+  "category": "通用工具"
 }

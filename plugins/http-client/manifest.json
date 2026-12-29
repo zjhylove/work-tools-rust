@@ -1,6 +1,7 @@
 {
   "id": "http-client",
   "name": "HTTP 客户端",
+  "category": "网络运维",
   "description": "API 调试工具：发送请求、鉴权助手（Basic/Bearer）、响应查看与请求历史",
   "version": "1.0.0",
   "icon": "⇄",

@@ -1,6 +1,7 @@
 {
   "id": "crypto-tools",
   "name": "加密编码工具",
+  "category": "安全",
   "description": "常用加密/签名/编码算法计算：MD5、SHA、HMAC、URL、Base64、Hex",
   "version": "1.0.0",
   "icon": "🔐",

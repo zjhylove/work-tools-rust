@@ -1,6 +1,7 @@
 {
   "id": "object-storage",
   "name": "对象存储",
+  "category": "网络运维",
   "description": "管理阿里云OSS和腾讯云COS，支持文件浏览/上传/下载/搜索/删除",
   "version": "1.0.0",
   "icon": "📦",

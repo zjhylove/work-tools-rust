@@ -1,6 +1,7 @@
 {
   "id": "timestamp-converter",
   "name": "时间戳转换",
+  "category": "通用工具",
   "description": "Unix时间戳与日期时间互相转换，支持多时区、批量处理",
   "version": "1.0.0",
   "icon": "⏰",

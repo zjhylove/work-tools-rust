@@ -13,5 +13,8 @@
   "assets": {
     "entry": "index.html"
   },
-  "permissions": ["filesystem"]
+  "permissions": [
+    "filesystem"
+  ],
+  "category": "数据库"
 }
