@@ -12,8 +12,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # macOS - Apple Silicon
-          - platform: 'macos-latest'
+          # macOS - Apple Silicon（不用 macos-latest：其 ARM 池实测连续两次
+          # 在开始后精确 15:00 整被 GitHub 取消——Windows/Linux/Intel 从未复现；
+          # 换 macos-15 独立池规避。若仍复现则改交叉编译方案）
+          - platform: 'macos-15'
             os: 'macos-arm'
             target: 'aarch64-apple-darwin'
             ext: 'dmg'
