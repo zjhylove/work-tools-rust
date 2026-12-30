@@ -18,6 +18,13 @@ jobs:
             target: 'aarch64-apple-darwin'
             ext: 'dmg'
 
+          # macOS - Intel（macos-13 已于 2025-12-04 退役，官方替代 macos-15-intel，
+          # x86_64 原生 runner，官方声明可用至 2027-08；到期后需改交叉编译）
+          - platform: 'macos-15-intel'
+            os: 'macos-intel'
+            target: 'x86_64-apple-darwin'
+            ext: 'dmg'
+
           # Windows - x64
           - platform: 'windows-latest'
             os: 'windows'
