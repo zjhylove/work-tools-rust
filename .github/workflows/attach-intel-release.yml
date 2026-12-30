@@ -1,8 +1,9 @@
-name: Attach Intel artifacts to release
+name: Attach artifacts to release
 
-# 一次性工具：把 workflow_dispatch 构建的 macOS Intel 产物
-# 从 Actions artifact 服务器端转传到已发布的 Release（绕开本地慢网络）。
-# 后续正常 tag 发布无需此 workflow（release job 的 glob 已覆盖 intel 产物）。
+# 一次性工具：把 workflow_dispatch 构建（非 tag 触发，release job 自动跳过）
+# 的产物从 Actions artifact 服务器端转传到已发布的 Release（绕开本地慢网络）。
+# inputs.artifacts 传逗号分隔的 artifact 名列表；上传所有 *.dmg 与 plugins-*.zip
+# （同名资产 --clobber 覆盖）。正常 tag 发布无需此 workflow。
 
 on:
   workflow_dispatch:
@@ -13,6 +14,9 @@ on:
       tag:
         description: '目标 Release tag'
         required: true
+      artifacts:
+        description: '逗号分隔的 artifact 名列表'
+        required: true
 
 permissions:
   contents: write
@@ -22,22 +26,26 @@ jobs:
   attach:
     runs-on: ubuntu-latest
     steps:
-      - name: Download intel artifact from source run
-        uses: actions/download-artifact@v4
-        with:
-          name: work-tools-macos-intel-x86_64-apple-darwin
-          run-id: ${{ inputs.run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          path: intel
-
-      - name: Show files
-        run: find intel -type f -exec ls -la {} +
-
-      - name: Upload to release
+      - name: Download artifacts from source run
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          DMG=$(find intel -name "*.dmg" | head -1)
-          PLUGINS=$(find intel -name "plugins-*.zip" | head -1)
-          echo "dmg=$DMG plugins=$PLUGINS"
-          gh release upload "${{ inputs.tag }}" "$DMG" "$PLUGINS" --clobber --repo "$GITHUB_REPOSITORY"
+          mkdir -p artifacts
+          IFS=',' read -ra NAMES <<< "${{ inputs.artifacts }}"
+          for name in "${NAMES[@]}"; do
+            name="$(echo "$name" | xargs)"   # 去空白
+            [ -z "$name" ] && continue
+            echo "::group::download $name"
+            gh run download "${{ inputs.run_id }}" --name "$name" --dir "artifacts/$name" --repo "$GITHUB_REPOSITORY"
+            echo "::endgroup::"
+          done
+          find artifacts -type f -exec ls -la {} +
+
+      - name: Upload dmg and plugin bundles to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          find artifacts -type f \( -name "*.dmg" -o -name "plugins-*.zip" \) -print
+          # 文件名含空格（Work Tools_*.dmg）：必须 NUL 分隔，禁止 $(find) 词切分
+          find artifacts -type f \( -name "*.dmg" -o -name "plugins-*.zip" \) -print0 |
+            xargs -0 gh release upload "${{ inputs.tag }}" --clobber --repo "$GITHUB_REPOSITORY"
