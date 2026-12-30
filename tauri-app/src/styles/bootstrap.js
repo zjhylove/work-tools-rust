@@ -1,7 +1,6 @@
 // 插件引导脚本（单一来源）。
-// - Windows/Linux/macOS 协议伺服路径：plugin_assets.rs include_str! 后注入 HTML 末尾
-//   或经 /__wt_bootstrap.js 伺服；
-// - macOS srcDoc 回退路径：PluginPlaceholder.tsx 以 ?raw 内联进 srcDoc。
+// plugin_assets.rs include_str! 后内联进插件 index.html（文档全内联、
+// 零协议根外链；同名协议端点仅为兼容保留）。
 // 提供pluginAPI postMessage 桥 / WorkTools 工具 / 主题（先于插件 module 脚本执行）。
 (function() {
   // WebView2 会把 Tauri IPC 内部对象注入所有帧（含 sandbox 帧）。

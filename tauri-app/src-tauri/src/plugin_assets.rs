@@ -9,9 +9,13 @@
 //!    allow-same-origin，源为不透明），宿主的 DOM / localStorage /
 //!    `__TAURI_INTERNALS__` 对其完全不可达；
 //! 2. 宿主窗口的 CSP 不会继承进来（只有 srcdoc/about:blank 才继承），
-//!    插件入口脚本是同源文件，无需内联豁免；
-//! 3. index.html 原样伺服，仅在末尾追加引导脚本与宿主样式链接，
-//!    不再做字符串拼接/转义。
+//!    插件文档的 CSP 由本协议响应头单独控制；
+//! 3. index.html 被改写为**全内联自包含文档**（styles.css / main.js /
+//!    引导脚本 / 宿主样式全部内联，零子资源请求）：部分 WebKit（macOS
+//!    自定义协议 iframe）按跨源/不安全请求拦截同 scheme 子资源
+//!    （wry#1778、tauri#12767、tauri#3543），外链形态在那些版本上静默
+//!    失败——白屏或丢样式且无任何日志；内联后无请求可拦。Windows/
+//!    Linux/Android 与 macOS 共用同一文档形态，前端无需平台特判。
 //!
 //! 路径规则：仅允许 `/{plugin_id}/assets/{asset}`，与磁盘布局一致；
 //! 插件根目录下的其他文件（如数据文件）一律不可达。
@@ -28,9 +32,6 @@ const BOOTSTRAP_PATH: &str = "/__wt_bootstrap.js";
 /// 宿主为插件准备的组件样式 + 设计令牌（编译期内嵌自前端样式正本）
 const HOST_PLUGIN_CSS_PATH: &str = "/__wt_host.css";
 
-const BOOTSTRAP_TAG: &str = r#"<script src="/__wt_bootstrap.js"></script>"#;
-const HOST_CSS_TAG: &str = r#"<link rel="stylesheet" href="/__wt_host.css">"#;
-
 /// wt-* 组件体系与设计令牌的正本仍在前端目录（宿主 UI 与插件共用），
 /// 编译期内嵌进协议响应，保持单一来源。
 const HOST_PLUGIN_CSS: &str = concat!(
@@ -41,7 +42,8 @@ const HOST_PLUGIN_CSS: &str = concat!(
 
 /// 引导脚本：先于插件 module 脚本执行（body 末尾经典脚本先于 deferred
 /// module script），提供 pluginAPI postMessage 桥 / WorkTools 工具 / 主题。
-/// 正本在前端目录（macOS srcDoc 回退路径经 ?raw 内联同一份，保持单一来源）。
+/// 正本在前端目录（宿主 UI 不直接引用，插件文档经 include_str! 内联，
+/// 保持单一来源）。
 const BOOTSTRAP_JS: &str = include_str!("../../src/styles/bootstrap.js");
 
 #[derive(Debug)]
@@ -84,14 +86,98 @@ fn mime_for(name: &str) -> &'static str {
     }
 }
 
-/// 在 HTML 末尾追加引导脚本与宿主样式标签。
-/// 经典脚本在解析期执行、deferred module 脚本在其后，顺序正确；
-/// 追加位置避开 head/doctype 边界情况。
-fn inject_host_tags(html: &[u8]) -> Vec<u8> {
-    let mut out = html.to_vec();
-    out.extend_from_slice(BOOTSTRAP_TAG.as_bytes());
-    out.extend_from_slice(HOST_CSS_TAG.as_bytes());
-    out
+/// 从 `needle_at`（needle 首字符下标）向左找最近的 `open_marker` 起点、
+/// 向右找最近的 `end_marker` 结束（含标记自身），返回完整标签范围。
+fn tag_range_around(
+    text: &str,
+    needle_at: usize,
+    open_marker: &str,
+    end_marker: &str,
+) -> Option<(usize, usize)> {
+    let start = text[..needle_at].rfind(open_marker)?;
+    let end = text[needle_at..].find(end_marker)? + needle_at + end_marker.len();
+    Some((start, end))
+}
+
+/// 把 vite 产物的 index.html 改写为**全内联自包含文档**：
+/// - `<link ... styles.css ...>` → `<style>`（styles.css 缺失则整标签移除）
+/// - `<script ... src=...main.js ...></script>` → `<script type="module">` 内联
+///   （`</script>` 转义为 `<\/script>`，字符串字面量/模板字面量中语义等价）
+/// - `<link rel="modulepreload">` 移除（无外链 chunk 后无意义）
+/// - 文档末尾追加内联引导脚本与宿主样式（替代原先的外链标签）
+///
+/// 缺失文件优雅降级（纯静态插件如 hrms-kit 无 main.js/styles.css）：
+/// 仅内联引导脚本与宿主样式。改写失败（标签形态不在预期）时保留原标签，
+/// 文档退化为外链形态——WebKit/WebView2 仍可加载，仅旧版 macOS WebKit
+/// 会回到子资源拦截问题。
+fn inline_plugin_document(html: &[u8], assets_dir: &Path) -> Vec<u8> {
+    let text = String::from_utf8_lossy(html).into_owned();
+    // (start, end, 替换文本)；先收集全部范围再右→左应用，避免位移
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+
+    // 1) 样式表 link（styles.css）
+    let mut cursor = 0usize;
+    while let Some(off) = text[cursor..].find("styles.css") {
+        let needle_at = cursor + off;
+        match tag_range_around(&text, needle_at, "<link", ">") {
+            Some((s, e)) => {
+                let css = fs::read_to_string(assets_dir.join("styles.css")).unwrap_or_default();
+                edits.push((s, e, format!("<style>{css}</style>")));
+                cursor = e;
+            }
+            None => {
+                cursor = needle_at + "styles.css".len();
+            }
+        }
+    }
+
+    // 2) modulepreload link（无外链 chunk 后无意义）
+    let mut cursor = 0usize;
+    while let Some(off) = text[cursor..].find("modulepreload") {
+        let needle_at = cursor + off;
+        match tag_range_around(&text, needle_at, "<link", ">") {
+            Some((s, e)) => {
+                edits.push((s, e, String::new()));
+                cursor = e;
+            }
+            None => {
+                cursor = needle_at + "modulepreload".len();
+            }
+        }
+    }
+
+    // 3) main.js module script
+    let mut cursor = 0usize;
+    while let Some(off) = text[cursor..].find("main.js") {
+        let needle_at = cursor + off;
+        match tag_range_around(&text, needle_at, "<script", "</script>") {
+            Some((s, e)) => {
+                let js = fs::read_to_string(assets_dir.join("main.js")).unwrap_or_default();
+                let js = js.replace("</script>", "<\\/script>");
+                edits.push((s, e, format!("<script type=\"module\">{js}</script>")));
+                cursor = e;
+            }
+            None => {
+                cursor = needle_at + "main.js".len();
+            }
+        }
+    }
+
+    // 4) 右→左应用替换
+    edits.sort_by_key(|(s, _, _)| std::cmp::Reverse(*s));
+    let mut out = text;
+    for (s, e, rep) in edits {
+        out.replace_range(s..e, &rep);
+    }
+
+    // 5) 追加内联引导脚本（经典脚本，解析期执行，先于 deferred module）
+    //    与宿主样式（层叠顺序保持原语义：插件样式在前、宿主样式在后）
+    out.push_str("<script>");
+    out.push_str(BOOTSTRAP_JS);
+    out.push_str("</script><style>");
+    out.push_str(HOST_PLUGIN_CSS);
+    out.push_str("</style>");
+    out.into_bytes()
 }
 
 /// 从指定插件根目录伺服请求路径（独立于全局路径便于测试）。
@@ -121,15 +207,18 @@ fn serve_from(plugins_base: &Path, path: &str) -> Result<ServedAsset, (StatusCod
     }
     // 仅允许 /{id}/assets/{asset}
     if parts.next() != Some("assets") {
-        return Err((StatusCode::FORBIDDEN, "仅允许访问插件的 assets 目录".to_string()));
+        return Err((
+            StatusCode::FORBIDDEN,
+            "仅允许访问插件的 assets 目录".to_string(),
+        ));
     }
     let asset_rel = parts.collect::<Vec<_>>().join("/");
     if asset_rel.is_empty() || asset_rel.contains("..") || asset_rel.contains('\\') {
         return Err((StatusCode::BAD_REQUEST, "非法资产路径".to_string()));
     }
 
-    let assets_dir = find_plugin_assets_dir(plugins_base, plugin_id)
-        .map_err(|e| (StatusCode::NOT_FOUND, e))?;
+    let assets_dir =
+        find_plugin_assets_dir(plugins_base, plugin_id).map_err(|e| (StatusCode::NOT_FOUND, e))?;
     let target = assets_dir.join(&asset_rel);
     let canonical_assets = std::fs::canonicalize(&assets_dir)
         .map_err(|_| (StatusCode::NOT_FOUND, "插件 assets 目录不存在".to_string()))?;
@@ -144,11 +233,15 @@ fn serve_from(plugins_base: &Path, path: &str) -> Result<ServedAsset, (StatusCod
     let mime = mime_for(&asset_rel);
     let is_html = mime.starts_with("text/html");
     let body = if is_html {
-        inject_host_tags(&raw)
+        inline_plugin_document(&raw, &assets_dir)
     } else {
         raw
     };
-    Ok(ServedAsset { mime, body, is_html })
+    Ok(ServedAsset {
+        mime,
+        body,
+        is_html,
+    })
 }
 
 fn error_response(status: StatusCode, msg: impl Into<String>) -> Response<Vec<u8>> {
@@ -163,10 +256,7 @@ fn error_response(status: StatusCode, msg: impl Into<String>) -> Response<Vec<u8
 ///
 /// 安装目录名通常与插件 id 一致，但存在不一致的历史包（如目录 auth-plugin /
 /// 插件 id auth）——前端只能感知插件 id，因此伺服时以 manifest.id 为准解析。
-pub fn find_plugin_assets_dir(
-    plugins_base: &Path,
-    plugin_id: &str,
-) -> Result<PathBuf, String> {
+pub fn find_plugin_assets_dir(plugins_base: &Path, plugin_id: &str) -> Result<PathBuf, String> {
     // 1) 常规布局：目录名即插件 id；目录内有 manifest 时须 id 匹配，
     //    无 manifest 的目录视为兼容（遗留布局）
     let direct = plugins_base.join(plugin_id);
@@ -185,8 +275,12 @@ pub fn find_plugin_assets_dir(
     if let Ok(entries) = fs::read_dir(plugins_base) {
         for entry in entries.flatten() {
             let manifest_path = entry.path().join("manifest.json");
-            let Ok(content) = fs::read_to_string(&manifest_path) else { continue };
-            let Ok(manifest) = serde_json::from_str::<PluginManifest>(&content) else { continue };
+            let Ok(content) = fs::read_to_string(&manifest_path) else {
+                continue;
+            };
+            let Ok(manifest) = serde_json::from_str::<PluginManifest>(&content) else {
+                continue;
+            };
             if manifest.id == plugin_id {
                 let assets = entry.path().join("assets");
                 if assets.is_dir() {
@@ -220,11 +314,13 @@ pub fn handle_plugin_request(request: Request<Vec<u8>>) -> Response<Vec<u8>> {
                 // 与 <link> 样式表按 CORS 模式请求 —— 必须放行，否则插件无法加载
                 .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
             if asset.is_html {
-                // 插件文档内容来源受控且已被 iframe sandbox 隔离为不透明源；
-                // 这里仍给明确 CSP（同源 + 内联样式，供 React style 属性使用）
+                // 插件文档内容受控且已被 iframe sandbox 隔离为不透明源；
+                // 文档为全内联形态（见 inline_plugin_document），script-src
+                // 必须放行内联。此 CSP 只作用于插件 iframe 文档，
+                // 宿主窗口 CSP（tauri.conf.json）不受影响。
                 builder = builder.header(
                     header::CONTENT_SECURITY_POLICY,
-                    "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:",
+                    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:",
                 );
             }
             builder.body(asset.body).unwrap()
@@ -252,8 +348,24 @@ mod tests {
         fs::write(base.join(id).join("secret.txt"), "nope").unwrap();
     }
 
+    /// vite 产物形态的 index.html（外链 module 脚本 + 样式表 + modulepreload）
+    fn make_vite_plugin(base: &Path, id: &str, main_js: &str) {
+        let dir = base.join(id).join("assets");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("index.html"),
+            "<!doctype html><html><head><link rel=\"modulepreload\" href=\"./vendor.js\">\
+             <link rel=\"stylesheet\" crossorigin href=\"./styles.css\">\
+             </head><body><div id=app></div>\
+             <script type=\"module\" crossorigin src=\"./main.js\"></script></body></html>",
+        )
+        .unwrap();
+        fs::write(dir.join("main.js"), main_js).unwrap();
+        fs::write(dir.join("styles.css"), "body{}").unwrap();
+    }
+
     #[test]
-    fn serves_index_with_host_tags_appended() {
+    fn serves_index_as_self_contained_inline_document() {
         let base = tempfile::tempdir().unwrap();
         make_plugin(base.path(), "demo");
         let r = serve_from(base.path(), "/demo/assets/index.html").unwrap();
@@ -261,8 +373,59 @@ mod tests {
         assert!(r.is_html);
         let text = String::from_utf8(r.body).unwrap();
         assert!(text.starts_with("<!doctype html>"));
-        assert!(text.contains(BOOTSTRAP_TAG));
-        assert!(text.ends_with(HOST_CSS_TAG));
+        // 引导脚本与宿主样式内联，且不再有协议根外链
+        assert!(text.contains("<script>"));
+        assert!(text.contains("pluginAPI"));
+        assert!(text.contains("<style>"));
+        assert!(!text.contains("/__wt_bootstrap.js"));
+        assert!(!text.contains("/__wt_host.css"));
+    }
+
+    #[test]
+    fn inlines_vite_module_script_and_stylesheet() {
+        let base = tempfile::tempdir().unwrap();
+        make_vite_plugin(base.path(), "demo", "console.log('hi')");
+        let r = serve_from(base.path(), "/demo/assets/index.html").unwrap();
+        let text = String::from_utf8(r.body).unwrap();
+        // 外链标签消失，内容内联；modulepreload 移除
+        assert!(text.contains("<script type=\"module\">console.log('hi')</script>"));
+        assert!(text.contains("<style>body{}</style>"));
+        assert!(!text.contains("modulepreload"));
+        assert!(!text.contains("src=\"./main.js\""));
+        assert!(!text.contains("href=\"./styles.css\""));
+        // 内联 module 在 body 末尾、引导脚本在最后（deferred module 仍后于经典脚本执行）
+        let module_pos = text.find("<script type=\"module\">").unwrap();
+        let boot_pos = text.find("<script>").unwrap();
+        assert!(module_pos < boot_pos);
+    }
+
+    #[test]
+    fn escapes_closing_script_tag_in_inlined_js() {
+        let base = tempfile::tempdir().unwrap();
+        make_vite_plugin(base.path(), "demo", "console.log(\"</script>\")");
+        let r = serve_from(base.path(), "/demo/assets/index.html").unwrap();
+        let text = String::from_utf8(r.body).unwrap();
+        assert!(text.contains("<\\/script>"));
+        // 内联 module 的收尾标签只允许出现一次
+        assert_eq!(text.matches("</script>").count(), 2); // bootstrap + module 收尾
+    }
+
+    #[test]
+    fn static_only_plugin_still_gets_bootstrap_and_host_css() {
+        // hrms-kit 形态：无 main.js / styles.css，index.html 为手写内联样式
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("static").join("assets");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("index.html"),
+            "<!doctype html><html><body>ok</body></html>",
+        )
+        .unwrap();
+        let r = serve_from(base.path(), "/static/assets/index.html").unwrap();
+        let text = String::from_utf8(r.body).unwrap();
+        assert!(text.contains("pluginAPI"));
+        assert!(text.contains("--accent"));
+        assert!(!text.contains("<script type=\"module\">"));
     }
 
     #[test]

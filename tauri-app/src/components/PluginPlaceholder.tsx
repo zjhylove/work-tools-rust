@@ -1,16 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import bootstrapJs from "../styles/bootstrap.js?raw";
-import hostPluginCss from "../styles/plugin-ui.css?raw";
-import tokensCss from "../styles/tokens.css?raw";
-
-/**
- * macOS 走 srcDoc 回退：WKWebView 对「自定义协议 + sandbox iframe」的外部
- * 脚本子资源按跨源/不安全请求拦截（版本相关，Intel Mac 实测白屏零日志，
- * 见 wry#1778 / tauri#12767 / tauri#3543）。srcDoc 全内联后没有子资源请求，
- * 彻底绕开该类拦截；Windows/Linux 保持协议伺服不变。
- */
-const IS_MAC = /Macintosh/i.test(navigator.userAgent);
 
 interface PluginPlaceholderProps {
   pluginId: string;
@@ -109,7 +98,6 @@ export default function PluginPlaceholder({
   const [error, setError] = useState("");
   const [ready, setReady] = useState(false); // 探测通过，允许加载 iframe
   const [frameLoaded, setFrameLoaded] = useState(false); // iframe onLoad 完成
-  const [srcDoc, setSrcDoc] = useState(""); // macOS 回退：内联装配的插件文档
   const frameRef = useRef<HTMLIFrameElement>(null);
   usePluginApiBridge(frameRef);
 
@@ -124,7 +112,6 @@ export default function PluginPlaceholder({
     setReady(false);
     setFrameLoaded(false);
     setError("");
-    setSrcDoc("");
 
     (async () => {
       try {
@@ -137,44 +124,6 @@ export default function PluginPlaceholder({
           setError(
             `插件 "${pluginId}" 未安装或资源不完整\n\n请先通过插件商店安装插件包。`,
           );
-          return;
-        }
-
-        if (IS_MAC) {
-          // srcDoc 内联装配：read_plugin_asset 相对 assets 根；main.js/styles.css
-          // 可缺失（纯静态插件如 hrms-kit），index.html 由 exists 探测保证
-          const read = async (p: string) =>
-            await invoke<string>("read_plugin_asset", {
-              pluginId,
-              assetPath: p,
-            }).catch(() => "");
-          const [html, mainJs, stylesCss] = await Promise.all([
-            read("index.html"),
-            read("main.js"),
-            read("styles.css"),
-          ]);
-          if (cancelled) return;
-          if (!html) {
-            setError(
-              `插件 "${pluginId}" 未安装或资源不完整\n\n请先通过插件商店安装插件包。`,
-            );
-            return;
-          }
-          // vite 产物形态：外链 module 脚本与样式表各一处，全部内联。
-          // main.js 里若出现 </script> 会截断文档，转义（字符串字面量中语义等价）
-          const escapeClose = (s: string) => s.split("</script>").join("<\\/script>");
-          const strippedHtml = html
-            .split('<script type="module" crossorigin src="./main.js"></script>')
-            .join("")
-            .replace(/<link rel="stylesheet"[^>]*styles\.css[^>]*>/g, "");
-          const assembled =
-            strippedHtml +
-            `<style>${hostPluginCss}\n${tokensCss}\n${stylesCss}</style>` +
-            `<script>document.documentElement.dataset.theme="${themeRef.current}";</script>` +
-            `<script>${escapeClose(bootstrapJs)}</script>` +
-            (mainJs ? `<script type="module">${escapeClose(mainJs)}</script>` : "");
-          setSrcDoc(assembled);
-          setReady(true);
           return;
         }
 
@@ -276,8 +225,7 @@ export default function PluginPlaceholder({
         <iframe
           key={`plugin-iframe-${pluginId}`}
           ref={frameRef}
-          src={IS_MAC ? undefined : src}
-          srcDoc={IS_MAC ? srcDoc : undefined}
+          src={src}
           // sandbox：允许脚本（插件本体），不给 allow-same-origin ——
           // 插件文档为不透明源，无法触及宿主 DOM/localStorage/Tauri IPC
           sandbox="allow-scripts"
