@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>hrms 契约工具</title>
+  <style>
+    html, body { height: 100%; margin: 0; }
+    body { background: var(--bg-primary); color: var(--text-primary); font-family: var(--font-sans); font-size: var(--font-size-base); }
+    .wrap { padding: 20px 24px; max-width: 720px; }
+    h1 { font-size: var(--font-size-xl); margin: 0 0 6px; }
+    .hint { color: var(--text-secondary); font-size: var(--font-size-sm); margin: 0 0 16px; line-height: 1.6; }
+    .card { background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: var(--radius-lg); padding: 16px; }
+    .row { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
+    label { color: var(--text-secondary); font-size: var(--font-size-sm); }
+    input { background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--border-color);
+            border-radius: var(--radius-md); padding: 7px 10px; font-family: var(--font-mono); font-size: var(--font-size-sm); }
+    input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-ring); }
+    .status { font-family: var(--font-mono); font-size: var(--font-size-xs); color: var(--text-tertiary); margin-top: 4px; }
+    .ok { color: var(--accent); } .bad { color: var(--error); }
+    .actions { display: flex; gap: 8px; margin-top: 8px; }
+    code { font-family: var(--font-mono); color: var(--accent); background: var(--bg-tertiary);
+           padding: 1px 5px; border-radius: var(--radius-xs); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>hrms 契约工具</h1>
+    <p class="hint">
+      供 AI 通过 MCP 调用的两个工具后端：<code>wt_hrms_contract_gate</code>（契约↔代码↔DDL 一致性门禁）与
+      <code>wt_hrms_junit_run</code>（JUnitCore 直跑纯单测）。逻辑在 managed-skills 的 Python 脚本里，本页仅配置路径。
+    </p>
+    <div class="card">
+      <div class="row"><label>hrms 仓库根（repo）</label><input id="repo" /></div>
+      <div class="row"><label>JDK8 目录（jdk8，mvn 用）</label><input id="jdk8" /></div>
+      <div class="row"><label>Python 可执行文件（python）</label><input id="python" /></div>
+      <div class="row"><label>managed-skills 目录（scripts_dir）</label><input id="scripts_dir" /></div>
+      <div class="row"><label>单测模块（junit_module）</label><input id="junit_module" /></div>
+      <div class="status" id="status"></div>
+      <div class="actions">
+        <button class="wt-btn wt-btn--primary" id="save">保存</button>
+        <button class="wt-btn wt-btn--secondary" id="reload">重新读取</button>
+      </div>
+    </div>
+  </div>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const KEYS = ["repo", "jdk8", "python", "scripts_dir", "junit_module"];
+
+    function render(cfg) {
+      KEYS.forEach((k) => { $(k).value = cfg[k] || ""; });
+      const st = $("status");
+      const g = cfg.gate_script_exists, j = cfg.junit_script_exists;
+      st.innerHTML = `gate.py <span class="${g ? "ok" : "bad"}">${g ? "✓" : "✗ 缺失"}</span>　
+                      run_tests.py <span class="${j ? "ok" : "bad"}">${j ? "✓" : "✗ 缺失"}</span>
+                      <br/>${cfg.gate_script || ""}`;
+    }
+
+    async function load() {
+      try { render(await window.pluginAPI.call("hrms-kit", "get_config", {})); }
+      catch (e) { window.WorkTools && window.WorkTools.toast.error("读取配置失败: " + e); }
+    }
+
+    $("reload").addEventListener("click", load);
+    $("save").addEventListener("click", async () => {
+      const params = {};
+      KEYS.forEach((k) => { params[k] = $(k).value.trim(); });
+      try {
+        render(await window.pluginAPI.call("hrms-kit", "set_config", params));
+        window.WorkTools && window.WorkTools.toast.success("已保存");
+      } catch (e) {
+        window.WorkTools && window.WorkTools.toast.error("保存失败: " + e);
+      }
+    });
+    load();
+  </script>
+</body>
+</html>

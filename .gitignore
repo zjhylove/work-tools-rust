@@ -55,3 +55,6 @@ plugins/.DS_Store
 .claude/settings.local.json
 .superpowers/
 .codegraph/
+
+# hrms-kit 是纯静态资产（无 frontend 构建产物），需要入库供 CI 打进 wtplugin 包
+!plugins/hrms-kit/assets/
