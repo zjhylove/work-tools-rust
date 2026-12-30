@@ -31,7 +31,7 @@ jobs:
           path: intel
 
       - name: Show files
-        run: find intel -type f | xargs ls -la
+        run: find intel -type f -exec ls -la {} +
 
       - name: Upload to release
         env:
