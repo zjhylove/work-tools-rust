@@ -1,0 +1,43 @@
+name: Attach Intel artifacts to release
+
+# 一次性工具：把 workflow_dispatch 构建的 macOS Intel 产物
+# 从 Actions artifact 服务器端转传到已发布的 Release（绕开本地慢网络）。
+# 后续正常 tag 发布无需此 workflow（release job 的 glob 已覆盖 intel 产物）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: '源构建 run id（Build and Release 的 workflow_dispatch run）'
+        required: true
+      tag:
+        description: '目标 Release tag'
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download intel artifact from source run
+        uses: actions/download-artifact@v4
+        with:
+          name: work-tools-macos-intel-x86_64-apple-darwin
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: intel
+
+      - name: Show files
+        run: find intel -type f | xargs ls -la
+
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          DMG=$(find intel -name "*.dmg" | head -1)
+          PLUGINS=$(find intel -name "plugins-*.zip" | head -1)
+          echo "dmg=$DMG plugins=$PLUGINS"
+          gh release upload "${{ inputs.tag }}" "$DMG" "$PLUGINS" --clobber --repo "$GITHUB_REPOSITORY"
