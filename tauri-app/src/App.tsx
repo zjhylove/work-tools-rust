@@ -6,6 +6,7 @@ import PluginStore from "./components/PluginStore";
 import PluginPlaceholder from "./components/PluginPlaceholder";
 import ErrorBoundary from "./components/ErrorBoundary";
 import LogViewer from "./components/LogViewer";
+import McpGuide from "./components/McpGuide";
 import { devError, devLog } from "./utils/logger";
 import { isTauri } from "./utils/env";
 import "./components/host-toast.css";
@@ -17,6 +18,7 @@ import {
   IconSearch,
   IconSun,
   IconMoon,
+  IconSparkles,
 } from "./components/icons";
 import type { PluginInfo } from "./types/plugin";
 
@@ -68,6 +70,7 @@ export default function App() {
   const [visitedPlugins, setVisitedPlugins] = useState<string[]>([]);
   const [showLogs, setShowLogs] = useState(false);
   const [showPluginMarket, setShowPluginMarket] = useState(false);
+  const [showMcpGuide, setShowMcpGuide] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">(() => {
     const stored = localStorage.getItem("theme");
     return stored === "dark" ? "dark" : "light";
@@ -391,6 +394,13 @@ export default function App() {
 
         <div className="sidebar-footer">
           <button
+            className="sidebar-footer-btn sidebar-footer-btn--accent"
+            title="AI 接入（MCP）使用指南"
+            onClick={() => setShowMcpGuide(true)}
+          >
+            <IconSparkles size={20} />
+          </button>
+          <button
             className="sidebar-footer-btn"
             title="系统日志"
             onClick={() => setShowLogs(true)}
@@ -457,6 +467,8 @@ export default function App() {
       </main>
 
       {showLogs && <LogViewer onClose={() => setShowLogs(false)} />}
+
+      {showMcpGuide && <McpGuide onClose={() => setShowMcpGuide(false)} />}
 
       {showPluginMarket && (
         <div className="market-overlay" onClick={() => setShowPluginMarket(false)}>

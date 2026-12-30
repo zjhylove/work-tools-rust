@@ -55,6 +55,13 @@ pub fn config_dir() -> Result<PathBuf> {
     Ok(worktools_base()?.join("config"))
 }
 
+/// MCP 开关闸门文件: `~/.worktools/config/mcp-switch.json`
+/// GUI「AI 接入」弹窗的开关写入；work-tools-mcp 启动与运行中复查此文件，
+/// 关闭时拒绝服务（对已配置/已挂载的 AI 客户端同样生效）。
+pub fn mcp_switch_path() -> Result<PathBuf> {
+    Ok(config_dir()?.join("mcp-switch.json"))
+}
+
 /// 日志目录: `~/.worktools/logs`
 /// 存放按天滚动的日志文件
 pub fn logs_dir() -> Result<PathBuf> {

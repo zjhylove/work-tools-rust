@@ -257,3 +257,11 @@ export const IconLightbulb = React.memo<IconProps>(({ size }) =>
     <path d="M9 18h6M10 22h4M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0018 8 6 6 0 006 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 018.91 14" />
   </>, size),
 );
+
+/* ── AI / MCP ────────────────────────── */
+export const IconSparkles = React.memo<IconProps>(({ size }) =>
+  svg(<>
+    <path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z" />
+    <path d="M5 3v4M3 5h4M19 17v4M17 19h4" />
+  </>, size),
+);

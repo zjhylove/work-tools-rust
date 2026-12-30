@@ -53,6 +53,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.2] - 2026-12-30
+
+### Added
+
+- **work-tools-mcp 服务器** — 独立 stdio JSON-RPC 进程（`work-tools-mcp.exe`），复用 PluginManager 加载全部插件，向 AI 客户端暴露 44 个 `wt_*` 工具（k8s 转发/SSH/SQL/Redis/HTTP/对象存储/hrms 契约）
+- **hrms-kit 插件** — hrms 契约门禁、骨架生成、单测直跑三个 MCP 工具（薄包装 `tc-*` 脚本 `--json` 模式），配置存插件 storage
+- **侧边栏「AI 接入」弹窗** — ✦ 按钮打开：MCP 程序路径探测（omp/Claude Code/Cursor 注册命令一键复制）、能力速览、与 GUI 并存规则（`docs/mcp.md`）
+- **MCP 总开关** — 纯硬闸门 `~/.worktools/config/mcp-switch.json`（fail-closed），与 AI 客户端注册完全解耦：关闭后 MCP 程序启动即拒绝、运行中 ≤5s 优雅退出
+
+### Fixed
+
+- 插件卸载/重复加载的 FreeLibrary 竞态：实例先 destroy/drop、250ms 静默期后再释放 DLL（修 MCP 退出时 0xC0000005）；卸载等待上限随 `PLUGIN_CALL_TIMEOUT` 派生
+- MCP 探测跨平台：exe 名按 `EXE_SUFFIX` 解析（macOS/Linux 构建可用）；开关命令 async 化（fs I/O 离开主线程）
+
+### Changed
+
+- 版本 1.3.2 四处对齐；`src-tauri` 包版本改 `version.workspace = true` 继承（`serverInfo.version` 不再报 1.0.0）
+
+
 ## [1.3.1] - 2026-12-29
 
 ### Added

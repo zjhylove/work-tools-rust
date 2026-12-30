@@ -20,6 +20,7 @@
 mod commands;
 mod config;
 mod logger;
+pub mod mcp; // MCP 服务器（headless 复用插件管理器，见 src/mcp/）
 mod path_safety;
 mod paths;
 mod plugin_assets;
@@ -150,6 +151,9 @@ pub fn run() {
             commands::get_logs,
             commands::clear_logs,
             commands::set_window_theme,
+            commands::get_mcp_server_info,
+            commands::get_mcp_switch,
+            commands::set_mcp_switch,
         ])
         // `include!` 在编译时将指定文件的内容内联到此处
         // `concat!` 在编译时拼接字符串

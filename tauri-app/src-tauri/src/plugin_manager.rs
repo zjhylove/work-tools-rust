@@ -43,9 +43,12 @@ use crate::plugin_package::PluginManifest;
 /// 插件运行时实例（可变部分，需要写锁保护）
 ///
 /// 包含插件 trait 对象和动态库句柄。
-/// 所有需要 &mut self 的操作（handle_call, destroy）都需要写锁。
+/// 所有需要 `&mut self` 的操作（handle_call, destroy）都需要写锁。
+///
+/// `instance` 为 `Option`：卸载时先单独 drop 实例、过静默期再释放 `Library`
+/// （原因见 `DLL_FREE_QUIESCENCE`）。
 struct PluginInstance {
-    instance: Box<dyn Plugin>,
+    instance: Option<Box<dyn Plugin>>,
     /// 保存 Library 实例，防止被释放
     /// 只要这个字段存在，动态库就会保持在内存中
     _library: Library,
@@ -287,7 +290,11 @@ impl PluginManager {
                 id = %plugin_id,
                 "插件已存在，跳过重复加载"
             );
-            // instance 在此处 drop，自动卸载动态库
+            // 先释放外层写锁：静默释放不改 map 状态，持锁跨 await 会让全部
+            // 插件的调用/查询排队 250ms+
+            drop(plugins);
+            // 重复加载：实例已初始化（可能有活状态），走静默释放而非直接 drop
+            drop_quiesced(instance).await;
             return Ok(());
         }
         plugins.insert(
@@ -370,7 +377,7 @@ impl PluginManager {
         tracing::info!("插件加载成功: {} (v{})", info.name, info.version);
 
         let instance = PluginInstance {
-            instance: *plugin,
+            instance: Some(*plugin),
             _library: library,
             _library_path: lib_path.to_path_buf(),
         };
@@ -471,7 +478,10 @@ impl PluginManager {
             .ok_or_else(|| anyhow::anyhow!("插件不存在: {}", plugin_id))?;
 
         let inst = rt.instance.read();
-        Ok(inst.instance.get_view())
+        let Some(plugin) = inst.instance.as_ref() else {
+            anyhow::bail!("插件实例已释放（正在卸载）: {}", plugin_id);
+        };
+        Ok(plugin.get_view())
     }
 
     // ── 生命周期管理 ──
@@ -497,8 +507,11 @@ impl PluginManager {
 
         // 异步等待在飞调用结束：Arc 仍被本函数持有，DLL 保持加载，
         // 绝不在仍有代码执行时 FreeLibrary（Windows 上会直接崩溃）。
-        // 上限 35s（调用超时 30s，超时后底层任务仍可能短暂运行）。
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(35);
+        // 上限 = 调用超时 + 5s 余量（超时后底层任务仍可能短暂运行）：
+        // 随 PLUGIN_CALL_TIMEOUT 派生，调大调用超时不会让等待上限反过来小于它。
+        let deadline = tokio::time::Instant::now()
+            + PLUGIN_CALL_TIMEOUT
+            + std::time::Duration::from_secs(5);
         while rt.in_flight.load(Ordering::SeqCst) > 0 {
             if tokio::time::Instant::now() >= deadline {
                 // 放回表中并拒绝卸载
@@ -506,17 +519,31 @@ impl PluginManager {
                     .write()
                     .await
                     .insert(plugin_id.to_string(), (info, category, rt));
-                anyhow::bail!("插件 {} 卸载中止：仍有调用在执行（等待超过 35s）", plugin_id);
+                let wait = PLUGIN_CALL_TIMEOUT + std::time::Duration::from_secs(5);
+                anyhow::bail!(
+                    "插件 {} 卸载中止：仍有调用在执行（等待超过 {:?}）",
+                    plugin_id,
+                    wait
+                );
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
-
-        // 此时无在飞调用，短暂同步写锁只做 destroy
-        let mut inst = rt.instance.write();
-        if let Err(e) = inst.instance.destroy() {
-            tracing::warn!("插件 {} destroy 失败: {}", plugin_id, e);
-        }
-        // inst 与 rt 在此处 drop，自动卸载动态库
+        // 短暂写锁：destroy 并取出实例（守卫不跨 await —— parking_lot 守卫 !Send）
+        let plugin = {
+            let mut inst = rt.instance.write();
+            if let Some(plugin) = inst.instance.as_mut() {
+                if let Err(e) = plugin.destroy() {
+                    tracing::warn!("插件 {} destroy 失败: {}", plugin_id, e);
+                }
+            } else {
+                tracing::warn!("卸载插件 {}：实例已释放（重复卸载）", plugin_id);
+            }
+            inst.instance.take()
+        };
+        // 先单独 drop 实例再静默，避免与随后的 FreeLibrary 竞态（见 DLL_FREE_QUIESCENCE）
+        drop(plugin);
+        // rt（含 Library）在函数结尾 drop 才释放 DLL
+        tokio::time::sleep(DLL_FREE_QUIESCENCE).await;
         Ok(())
     }
 
@@ -528,7 +555,7 @@ impl PluginManager {
     /// 其他插件的读操作（get_installed_plugins 等）不被阻塞。
     /// 查询时只需外层读锁获取 Arc，立即释放；仅持有目标插件的内层写锁。
     ///
-    /// 包含 30 秒超时保护，防止恶意/故障插件阻塞调用线程。
+    /// 包含 `PLUGIN_CALL_TIMEOUT` 超时保护，防止恶意/故障插件阻塞调用线程。
     pub async fn call_plugin_method(
         &self,
         plugin_id: &str,
@@ -555,14 +582,21 @@ impl PluginManager {
         let timeout_method = method.to_owned();
         let rt_for_task = rt.clone();
         // 使用 spawn_blocking 执行插件调用，避免阻塞 async runtime
-        // 超时 30 秒
+        // 超时 PLUGIN_CALL_TIMEOUT
         let result = tokio::time::timeout(
-            std::time::Duration::from_secs(30),
+            PLUGIN_CALL_TIMEOUT,
             tokio::task::spawn_blocking(move || {
                 // 守卫在任务结束（含 panic）时递减在飞计数
                 let _guard = InFlightGuard(rt_for_task.clone());
                 let mut inst = rt_for_task.instance.write();
-                inst.instance
+                let Some(plugin) = inst.instance.as_mut() else {
+                    return Err(anyhow::anyhow!(
+                        "插件实例已释放（正在卸载）: {}::{}",
+                        plugin_id_owned,
+                        method_owned
+                    ));
+                };
+                plugin
                     .handle_call(&method_owned, params_owned)
                     .inspect_err(|e| {
                         tracing::error!(
@@ -582,7 +616,8 @@ impl PluginManager {
             Ok(Ok(Err(e))) => Err(e),
             Ok(Err(_)) => Err(anyhow::anyhow!("插件调用任务异常")),
             Err(_) => Err(anyhow::anyhow!(
-                "插件方法调用超时 (30s): {}::{}",
+                "插件方法调用超时 ({:?}): {}::{}",
+                PLUGIN_CALL_TIMEOUT,
                 timeout_pid,
                 timeout_method
             )),
@@ -599,6 +634,32 @@ impl Default for PluginManager {
     fn default() -> Self {
         Self::new().expect("无法创建插件管理器")
     }
+}
+
+/// 单次插件调用上限。消费方：本处 `call_plugin_method` 超时；MCP 层
+/// （`mcp::tools::HOST_CALL_TIMEOUT_MS`）由它派生，钳制用户传入的 timeout_ms。
+pub(crate) const PLUGIN_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// FreeLibrary 前的静默期（单一来源，`unload_plugin` 与 `drop_quiesced` 共用）。
+///
+/// 实例 drop 可能唤醒插件 dylib 自带静态 runtime 上的收尾任务（reqwest/hyper
+/// 连接池关闭等），它们在 runtime worker 线程上异步执行；若实例与 `Library`
+/// 背靠背 drop，FreeLibrary 会把正在执行收尾代码的线程脚下的代码段拔掉 →
+/// 0xC0000005。时长为真机验证的经验值（MCP e2e：kuboard 登录后退出 exit=0）。
+const DLL_FREE_QUIESCENCE: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// 安全释放插件实例与 DLL：先 destroy 并 drop 实例、过 `DLL_FREE_QUIESCENCE`
+/// 再释放库。destroy 让插件 join 自有线程（init 起 daemon 线程的插件只有
+/// destroy 能收），失败仅 warn 不阻断释放。
+async fn drop_quiesced(mut inst: PluginInstance) {
+    if let Some(plugin) = inst.instance.as_mut() {
+        if let Err(e) = plugin.destroy() {
+            tracing::warn!("插件 destroy 失败（静默释放路径）: {}", e);
+        }
+    }
+    drop(inst.instance.take());
+    tokio::time::sleep(DLL_FREE_QUIESCENCE).await;
+    // inst 在此处 drop，_library（FreeLibrary）随后释放
 }
 
 #[cfg(test)]

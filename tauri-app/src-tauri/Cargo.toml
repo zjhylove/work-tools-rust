@@ -1,6 +1,6 @@
 [package]
 name = "work-tools"
-version = "1.0.0"
+version.workspace = true
 description = "Work Tools Platform - Rust Edition"
 authors = ["zjhy"]
 edition = "2021"
@@ -13,6 +13,12 @@ crate-type = ["cdylib", "rlib"]
 [[bin]]
 name = "work-tools"
 path = "src/main.rs"
+
+# AI MCP 服务器（headless 复用 PluginManager，stdio JSON-RPC）；
+# 控制台程序：不加 windows_subsystem 属性，保证管道 stdio 可用
+[[bin]]
+name = "work-tools-mcp"
+path = "src/bin/mcp.rs"
 
 [features]
 # tauri CLI build 默认启用（生产模式，前端资源内嵌、加载 tauri://）；
@@ -30,7 +36,7 @@ tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "fs", "time"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "fs", "time", "io-util", "io-std"] }
 anyhow = "1.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["fmt", "registry"] }

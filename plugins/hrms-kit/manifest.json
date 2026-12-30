@@ -1,0 +1,20 @@
+{
+  "id": "hrms-kit",
+  "name": "hrms 契约工具",
+  "description": "契约一致性门禁与单测直跑（后端供 MCP 工具 wt_hrms_contract_gate / wt_hrms_junit_run 调用，包装 managed-skills 的 Python 脚本）",
+  "version": "1.0.0",
+  "icon": "🧰",
+  "author": "Work Tools Team",
+  "files": {
+    "macos": "libhrms_kit.dylib",
+    "linux": "libhrms_kit.so",
+    "windows": "hrms_kit.dll"
+  },
+  "assets": {
+    "entry": "index.html"
+  },
+  "permissions": [
+    "filesystem"
+  ],
+  "category": "通用工具"
+}

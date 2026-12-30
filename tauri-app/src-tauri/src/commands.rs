@@ -675,6 +675,113 @@ pub async fn set_window_theme(theme: String, app: tauri::AppHandle) -> Result<()
     Ok(())
 }
 
+/// MCP 服务器可执行文件信息（侧边栏「AI 接入」弹窗展示用）
+#[derive(serde::Serialize)]
+pub struct McpServerInfo {
+    /// 推荐给 AI 客户端注册的 exe 完整路径
+    pub exe_path: String,
+    /// 该路径是否存在（不存在时前端提示重建/复制）
+    pub exists: bool,
+}
+
+/// 探测 `work-tools-mcp.exe` 路径（GUI 侧边栏「AI 接入」弹窗用）。
+///
+/// 候选顺序：本 exe 同目录（安装版布局）→ `../release`（dev 调试 exe 位于
+/// `target/debug` 时指向 `target/release`）。全部未命中时返回同目录路径且
+/// `exists=false`，由前端给出重建指引。
+#[tauri::command]
+pub async fn get_mcp_server_info() -> Result<McpServerInfo, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("获取当前程序路径失败: {e}"))?;
+    let dir = exe.parent().ok_or_else(|| "无法获取程序目录".to_string())?;
+    let (exe_path, exists) = resolve_mcp_exe(dir);
+    Ok(McpServerInfo {
+        exe_path: exe_path.to_string_lossy().into_owned(),
+        exists,
+    })
+}
+
+/// MCP 开关状态（GUI 弹窗展示用）
+#[derive(serde::Serialize)]
+pub struct McpSwitchState {
+    /// 是否已开启。权威状态在闸门文件 `~/.worktools/config/mcp-switch.json`：
+    /// 关闭时 MCP exe 启动即拒绝、运行中 ≤5s 内退出，对任何客户端生效
+    pub enabled: bool,
+    /// 闸门文件路径
+    pub gate_path: String,
+}
+
+fn load_mcp_switch_state() -> Result<McpSwitchState, String> {
+    let gate_path = crate::mcp::gate_path().map_err(|e| e.to_string())?;
+    Ok(McpSwitchState {
+        enabled: crate::mcp::gate_enabled(),
+        gate_path: gate_path.to_string_lossy().into_owned(),
+    })
+}
+
+/// 读取 MCP 开关状态（AI 接入弹窗开关用）。权威状态在闸门文件
+/// `~/.worktools/config/mcp-switch.json`——关闭时 MCP exe 启动即拒绝（exit 2）、
+/// 运行中 ≤5s 内优雅退出，对已配置/已挂载的任何 AI 客户端生效。
+#[tauri::command]
+pub async fn get_mcp_switch() -> Result<McpSwitchState, String> {
+    load_mcp_switch_state()
+}
+
+/// 开启/关闭 MCP 服务（AI 接入弹窗开关用）。
+///
+/// 只写闸门文件 `~/.worktools/config/mcp-switch.json`（`{"enabled":bool}`，原子写）
+/// ——与任何 AI 客户端的注册/配置完全解耦：开启后，**已自行配置本 MCP 的客户端**
+/// 可正常使用；未配置的客户端与该开关无关。关闭后 MCP exe 拒绝服务——
+/// 即使客户端已配置/挂载本服务器。
+#[tauri::command]
+pub async fn set_mcp_switch(enabled: bool) -> Result<McpSwitchState, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("获取当前程序路径失败: {e}"))?;
+    let dir = exe.parent().ok_or_else(|| "无法获取程序目录".to_string())?;
+    let (mcp_exe, exists) = resolve_mcp_exe(dir);
+    if enabled && !exists {
+        return Err(format!(
+            "未找到 {}，请先构建并复制 MCP 程序后再开启",
+            mcp_exe.display()
+        ));
+    }
+
+    // 闸门文件（权威开关；原子写，与 storage.rs 同模式）
+    let gate_path = crate::mcp::gate_path().map_err(|e| e.to_string())?;
+    if let Some(parent) = gate_path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
+    }
+    let gate_tmp = gate_path.with_extension("json.tmp");
+    std::fs::write(
+        &gate_tmp,
+        serde_json::json!({ "enabled": enabled }).to_string(),
+    )
+    .map_err(|e| format!("写入闸门临时文件失败: {e}"))?;
+    std::fs::rename(&gate_tmp, &gate_path).map_err(|e| format!("替换闸门文件失败: {e}"))?;
+
+    load_mcp_switch_state()
+}
+
+/// 候选探测（纯函数，可测）：安装版同目录优先，dev 调试目录回落 `../release`。
+/// 全部未命中时返回同目录路径且 `exists=false`。exe 名用 `EXE_SUFFIX`
+/// 按平台解析（Windows ".exe" / macOS/Linux ""），与 plugin_manager 的
+/// 平台后缀惯例一致——CI 的 dmg/deb 构建上探测同样可用。
+fn resolve_mcp_exe(dir: &std::path::Path) -> (PathBuf, bool) {
+    let name = format!("work-tools-mcp{}", std::env::consts::EXE_SUFFIX);
+    let sibling = dir.join(&name);
+    if sibling.is_file() {
+        return (sibling, true);
+    }
+    // dev 布局：GUI 跑在 target/debug，MCP 在其兄弟目录 target/release
+    // （用 parent() 拼干净路径，避免显示 debug\..\release 这种带 .. 的形式）
+    if let Some(dev_release) = dir
+        .parent()
+        .map(|p| p.join("release").join(&name))
+        .filter(|p| p.is_file())
+    {
+        return (dev_release, true);
+    }
+    (sibling, false)
+}
+
 /// 注册插件到注册表并增量加载。
 ///
 /// `import_plugin_package` 和 `install_plugin` 共享此逻辑。
@@ -742,6 +849,48 @@ mod tests {
         assert!(validate_plugin_id("a1"));
         assert!(validate_plugin_id("my-plugin-123"));
     }
+
+    // ── resolve_mcp_exe ──────────────────────────────────────────────
+
+    #[test]
+    fn mcp_exe_installed_layout_prefers_sibling() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sibling = tmp.path().join(mcp_exe_name());
+        std::fs::write(&sibling, b"").unwrap();
+        let (path, exists) = resolve_mcp_exe(tmp.path());
+        assert!(exists);
+        assert_eq!(path, sibling);
+    }
+
+    #[test]
+    fn mcp_exe_dev_layout_falls_back_to_release() {
+        let tmp = tempfile::tempdir().unwrap();
+        let debug_dir = tmp.path().join("debug");
+        std::fs::create_dir(&debug_dir).unwrap();
+        let release_exe = tmp.path().join("release").join(mcp_exe_name());
+        std::fs::create_dir(tmp.path().join("release")).unwrap();
+        std::fs::write(&release_exe, b"").unwrap();
+        let (path, exists) = resolve_mcp_exe(&debug_dir);
+        assert!(exists);
+        assert_eq!(path, release_exe);
+    }
+
+    #[test]
+    fn mcp_exe_missing_reports_sibling_not_exists() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (path, exists) = resolve_mcp_exe(tmp.path());
+        assert!(!exists);
+        assert_eq!(path, tmp.path().join(mcp_exe_name()));
+    }
+
+    /// 与 resolve_mcp_exe 同名规则（平台后缀），避免测试写死 .exe 后
+    /// 在 macOS/Linux 上探测落空
+    fn mcp_exe_name() -> String {
+        format!("work-tools-mcp{}", std::env::consts::EXE_SUFFIX)
+    }
+
+    // ── mcp 开关：闸门解析在 mcp::tests；开关命令只写闸门文件，与
+    //    AI 客户端注册完全解耦（不做任何 mcp.json 注册）──
 
     #[test]
     fn empty_plugin_id_rejected() {
