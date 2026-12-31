@@ -12,9 +12,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # macOS - Apple Silicon（不用 macos-latest：其 ARM 池实测连续两次
-          # 在开始后精确 15:00 整被 GitHub 取消——Windows/Linux/Intel 从未复现；
-          # 换 macos-15 独立池规避。若仍复现则改交叉编译方案）
+          # macOS - Apple Silicon（macos-15 当前代 ARM 池；不用 macos-latest）
+          # ⚠ GitHub 侧存在间歇性收割：部分 macOS ARM job 在开始后精确
+          # 15:00 整被外部取消（macos-latest×2、macos-15×1，Windows/Linux/
+          # Intel 从未中招；换池不能免疫）。ARM 全流程仅约 15 分钟，
+          # 命中时 gh run rerun --failed 重跑即可（实测第 5 次成功）
           - platform: 'macos-15'
             os: 'macos-arm'
             target: 'aarch64-apple-darwin'
