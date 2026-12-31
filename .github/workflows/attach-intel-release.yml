@@ -41,11 +41,11 @@ jobs:
           done
           find artifacts -type f -exec ls -la {} +
 
-      - name: Upload dmg and plugin bundles to release
+      - name: Upload host installers and plugin bundles to release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          find artifacts -type f \( -name "*.dmg" -o -name "plugins-*.zip" \) -print
           # 文件名含空格（Work Tools_*.dmg）：必须 NUL 分隔，禁止 $(find) 词切分
-          find artifacts -type f \( -name "*.dmg" -o -name "plugins-*.zip" \) -print0 |
+          find artifacts -type f \( -name "*.dmg" -o -name "*.msi" -o -name "*-setup.exe" -o -name "*.deb" -o -name "*.AppImage" -o -name "plugins-*.zip" \) -print
+          find artifacts -type f \( -name "*.dmg" -o -name "*.msi" -o -name "*-setup.exe" -o -name "*.deb" -o -name "*.AppImage" -o -name "plugins-*.zip" \) -print0 |
             xargs -0 gh release upload "${{ inputs.tag }}" --clobber --repo "$GITHUB_REPOSITORY"
